@@ -21,6 +21,14 @@ export const PERM = {
   TASK_SELF_REPORT: "task.self_report",
   TASK_REVIEW: "task.review",
 
+  PLAN_VIEW: "plan.view",
+  PLAN_MANAGE: "plan.manage",
+
+  DOSSIER_VIEW: "dossier.view",
+  DOSSIER_MANAGE: "dossier.manage",
+
+  CATALOG_MANAGE: "catalog.manage",
+
   SYSTEM_CONFIG: "system.config",
 } as const;
 

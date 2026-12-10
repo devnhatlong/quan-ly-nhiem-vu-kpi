@@ -23,6 +23,15 @@ export const TASK_STATUSES = [
 ] as const;
 export type TaskStatus = (typeof TASK_STATUSES)[number];
 
+/**
+ * Tình trạng con khi status = IN_PROGRESS (đề cương §6.2): chưa thực hiện,
+ * đang làm, chờ phối hợp. Tách khỏi `status` để không đổi luồng duyệt; quá
+ * hạn là cờ tính riêng nên không làm mất "chờ phối hợp".
+ * null (dữ liệu cũ) = tính theo tiến độ: 0% là chưa thực hiện.
+ */
+export const WORK_STATES = ['NOT_STARTED', 'ACTIVE', 'WAITING'] as const;
+export type WorkState = (typeof WORK_STATES)[number];
+
 export const TASK_TYPES = ['REGULAR', 'UNEXPECTED', 'KEY'] as const;
 export type TaskType = (typeof TASK_TYPES)[number];
 
@@ -52,6 +61,11 @@ export const LABELS = {
     COMPLETED: 'Đã hoàn thành',
     CANCELLED: 'Đã huỷ',
   } satisfies Record<TaskStatus, string>,
+  workState: {
+    NOT_STARTED: 'Chưa thực hiện',
+    ACTIVE: 'Đang thực hiện',
+    WAITING: 'Chờ phối hợp',
+  } satisfies Record<WorkState, string>,
   type: {
     REGULAR: 'Thường xuyên',
     UNEXPECTED: 'Đột xuất',
@@ -91,6 +105,17 @@ export const HISTORY_ACTIONS = [
   /** Người phối hợp xong phần việc của mình / bỏ đánh dấu. */
   'PART_DONE',
   'PART_UNDONE',
+  /** Đề nghị gia hạn / Trưởng ban duyệt / từ chối (C6). */
+  'EXTENSION_REQUESTED',
+  'EXTENSION_APPROVED',
+  'EXTENSION_REJECTED',
+  /** Chuyển sang / thôi chờ phối hợp (B4). */
+  'WAITING',
+  'RESUMED',
+  /** Sửa danh sách công việc thành phần; xác nhận / bỏ xác nhận một phần (B3). */
+  'PARTS_UPDATED',
+  'PART_CONFIRMED',
+  'PART_UNCONFIRMED',
 ] as const;
 export type HistoryAction = (typeof HISTORY_ACTIONS)[number];
 

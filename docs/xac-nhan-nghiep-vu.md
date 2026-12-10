@@ -66,6 +66,25 @@ Hệ quả C4, C9 khi lập trình (2026-11-26):
 
 Hệ quả S7: nút "Trả lại" ở bước Trưởng ban có 2 lựa chọn, đều bắt buộc lý do. Trả về Phó ban thì Phó ban duyệt lại hoặc trả tiếp về người lập; trả về ban đầu thì người lập sửa và gửi lại qua đủ các bước. Ở bước Phó ban chỉ có một hướng trả lại: về người lập.
 
+### Góp ý trên bản demo tháng 11 (`docs/requirement/demo sửa.docx`) - nhận 2026-12-07
+
+| # | Nội dung khách ghi | Hệ quả khi lập trình |
+|---|---|---|
+| D1 | "Trưởng ban và quản trị hệ thống là 1 anh"; 2026-12-10 khách nhắc lại: "role Trưởng ban là superadmin luôn" | Tài khoản Trưởng ban giữ **cả hai vai trò** Trưởng ban + Quản trị hệ thống: quản lý đơn vị, tài khoản, vai trò, quyền và làm nghiệp vụ Trưởng ban trên cùng một tài khoản. Quyền nghiệp vụ nhiệm vụ lấy từ vai trò Trưởng ban (quản trị thuần không có) |
+| D2 | "Có thể điều chỉnh được chức danh" | Chờ Q2 |
+| D3 | Độ mật chỉ để đánh giá mức quan trọng khi lưu trữ tài liệu, không tích hợp mã hoá | Giữ như hiện tại: độ mật là nhãn |
+| D4 | Phân loại kế hoạch (dài hạn, năm, quý, tháng, tuần, đột xuất, ngân sách có dự toán, huấn luyện, ATVSLĐ, CVĐ50, quản lý văn bản) để bấm vào một loại là nắm được đã làm gì, kết quả, ai chậm, mục lục nào chậm, trong quý còn tồn gì | Kế hoạch mục A3, B1, C, E1. Danh mục chờ Q3 |
+| D5 | Thống kê, KPI theo người và kỳ, xuất Excel, **có bảng điểm theo quy chế** | Chờ Q4 |
+| D6 | Bổ sung dữ liệu tham khảo (các quy trình) | Thư viện tài liệu (D6 trong kế hoạch) |
+| D7 | Bàn giao khi đi phép, công tác: việc nào giao ai, có xác nhận của Trưởng ban và người nhận bàn giao | Bàn giao công việc (D7 trong kế hoạch) |
+| D8 | TV hiển thị nhiệm vụ từng người theo khu vực | Chờ Q5 |
+
+### Phạm vi và thứ tự - chốt 2026-12-10
+
+- Đề cương bổ sung Trợ lý AI là phần **mở rộng** của bản Sáng kiến KPI, không thay thế.
+- Làm toàn bộ phần nghiệp vụ trong một đợt; **AI làm sau cùng**; bàn giao, nghiệm thu một lần.
+- Máy Core Ultra 7 / RTX 5060 Ti 16GB / 64GB RAM là **máy chủ**.
+
 ## Đề xuất của bên phát triển - CHƯA xác nhận với khách
 
 Người dùng (bên phát triển) chưa có ý kiến khách hàng cho các ý dưới đây, nên lấy đề xuất làm mặc định để làm. Khách xác nhận hoặc đổi ý thì chuyển lên mục "Đã xác nhận".
@@ -78,6 +97,7 @@ Người dùng (bên phát triển) chưa có ý kiến khách hàng cho các ý
 | C6 | Có **đề nghị gia hạn**: người chủ trì nêu hạn mới + lý do, **Trưởng ban duyệt** (1 cấp), Phó ban phụ trách xem được. Lưu cả hạn gốc; thống kê đếm số lần gia hạn. | Hạn do lãnh đạo đặt; gia hạn không đi 2 cấp để khỏi chậm, nhưng vẫn lưu dấu để đánh giá. |
 | C7 | Nhắc: còn 5 ngày, còn 2 ngày, đến hạn → nhắc **người chủ trì**. Quá hạn, quá hạn chưa báo cáo → nhắc chủ trì **và** Phó ban phụ trách, Trưởng ban. Mỗi mốc nhắc một lần. Mốc ngày cấu hình được. | Nhắc lãnh đạo ngay từ mốc 5 ngày sẽ thành nhiễu. |
 | C8 | Không ai xoá. **Huỷ kèm lý do:** người giao huỷ được việc mình giao; Trưởng ban huỷ được mọi việc; người lập rút lại được bản tự khai khi chưa ai duyệt. Việc đã hoàn thành không huỷ được. | Đủ để sửa sai mà không mất dấu vết. |
+| P1 | Cách tổ chức 15 phân hệ (2026-12-10):<br>(1) **Lĩnh vực** là một trường chọn trên nhiệm vụ và nội dung kế hoạch, lấy từ danh mục sửa được. Dùng để lọc và thống kê "bấm vào một loại" (A3).<br>(2) Phân hệ 07–14 gộp thành menu **"Hồ sơ chuyên ngành"**, mỗi phân hệ một tab, dùng chung khung: hồ sơ, mốc hạn, checklist, kết quả / khắc phục, minh chứng. Từ hồ sơ giao được nhiệm vụ, nhiệm vụ gắn ngược về hồ sơ.<br>(3) Ngân sách, Mua sắm, Phối hợp, Văn bản là menu riêng. | Hồ sơ (xe, kho, đề tài) tồn tại nhiều năm, còn nhiệm vụ làm xong là đóng. Tám phân hệ cùng cấu trúc nên làm chung một khung, tránh 8 menu riêng. Người dùng (bên phát triển) đồng ý; chờ khách xác nhận cùng Q3, Q8. |
 | K1 | Mã tự sinh `<mã Ban>-<năm>-<số thứ tự 3 chữ số>`, ví dụ `TMKH-2026-001`; số thứ tự đếm lại từ 001 mỗi năm. Bản tự khai nhận mã khi gửi đi lần đầu. | Theo ví dụ trong tài liệu sáng kiến. |
 | K2 | Trạng thái: **Nháp** (chỉ người lập thấy) → **Chờ duyệt** (hiện kèm "Bước 1/2: chờ Phó ban" hoặc "Bước 2/2: chờ Trưởng ban") → **Đang thực hiện** → **Chờ xác nhận** (cũng hiện bước 1/2, 2/2) → **Đã hoàn thành**. Thêm: **Bị trả lại**, **Đã huỷ**, và ghi chú **Quá hạn** đi kèm trạng thái. | Ít trạng thái, phần bước hiện riêng nên dễ đọc. |
 
@@ -87,3 +107,16 @@ Người dùng (bên phát triển) chưa có ý kiến khách hàng cho các ý
 - [ ] S8. Xác nhận hoàn thành nhiệm vụ được giao có 2 cấp không? (xem đề xuất ở trên)
 
 - [ ] S9, C3, C6, C7, C8, K1, K2 - đang làm theo đề xuất ở trên, chờ khách xác nhận.
+
+### Phát sinh từ đề cương bổ sung và góp ý demo (2026-12-10)
+- [x] Q1. Trưởng ban kiêm quản trị - **chốt 2026-12-10**: Trưởng ban là quản trị hệ thống luôn; tài khoản Trưởng ban giữ cả hai vai trò (xem D1).
+- [x] Q1a. Tài khoản quản trị cũ - **chốt 2026-12-10**: giữ, không khoá.
+- [x] Q1b. Đăng nhập lần đầu bằng mật khẩu mặc định - **chốt 2026-12-10**: vẫn bắt đổi mật khẩu ở mọi môi trường.
+- [ ] Q2. "Điều chỉnh chức danh" là sửa chức danh từng người (Trợ lý tác chiến, Trợ lý kế hoạch...) hay đổi tên vai trò (Trưởng ban / Phó ban / Trợ lý)?
+- [ ] Q3. Danh mục **lĩnh vực / loại kế hoạch** chính thức. Một nhiệm vụ có vừa thuộc kỳ (quý 1) vừa thuộc lĩnh vực (huấn luyện) không? Tiến độ theo lĩnh vực tính theo trọng số hay theo mốc?
+- [ ] Q4. Văn bản **quy chế chấm điểm** KPI. Trọng số: 40/25/20/10/5 (Sáng kiến KPI) hay 35/30/20/10/5 (đề cương)?
+- [ ] Q5. "Theo khu vực" trên TV nghĩa là gì: mỗi người một ô, hay chia theo phòng / khu làm việc?
+- [ ] Q6. Ngân sách: mẫu biểu dự toán đầu năm, danh mục mục lục, ai nhập và ai xác nhận khoản chi.
+- [ ] Q7. Đầu mối phối hợp là người trong hệ thống hay bộ phận / đơn vị bên ngoài?
+- [ ] Q8. Phân hệ chuyên ngành (huấn luyện, xe máy, kho trạm...) chỉ cần hồ sơ + hạn + checklist, hay cần trường riêng (biển số xe, hạn đăng kiểm...)?
+  - Tạm làm (2026-12-10): khung chung + vài trường riêng đề xuất cho mỗi phân hệ (xem tab "Hồ sơ chuyên ngành"; danh sách trường ở `docs/checklist-tinh-nang.md`, mục 15 phân hệ). Nhờ khách xem và bổ sung / bớt trường cho từng phân hệ; đổi trường không mất dữ liệu cũ.

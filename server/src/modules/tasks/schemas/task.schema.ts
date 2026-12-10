@@ -8,6 +8,8 @@ import {
   TASK_SOURCES,
   TASK_STATUSES,
   TASK_TYPES,
+  WORK_STATES,
+  type WorkState,
   type ReviewStage,
   type TaskEvaluation,
   type TaskPriority,
@@ -92,6 +94,73 @@ export class TaskEvent {
 export const TaskEventSchema = SchemaFactory.createForClass(TaskEvent);
 
 /**
+ * Công việc thành phần (B3, đề cương DEMO 02). Tiến độ nhiệm vụ = Σ trọng số ×
+ * tiến độ phần; tiến độ đã xác nhận = Σ trọng số các phần người giao / Trưởng
+ * ban đã xác nhận xong.
+ */
+@Schema({ _id: true })
+export class TaskPart {
+  _id!: Types.ObjectId;
+
+  @Prop({ required: true, trim: true })
+  title!: string;
+
+  /** % trên tổng 100 của cả nhiệm vụ. */
+  @Prop({ required: true, min: 0, max: 100 })
+  weight!: number;
+
+  @Prop({ default: 0, min: 0, max: 100 })
+  progress!: number;
+
+  /** Sản phẩm / kết quả cần đạt (VD "Biên bản kiểm thử"). */
+  @Prop({ trim: true, default: '' })
+  output!: string;
+
+  @Prop({ type: String, default: null })
+  dueDate!: string | null;
+
+  @Prop({ type: Types.ObjectId, ref: 'User', default: null })
+  confirmedById!: Types.ObjectId | null;
+
+  @Prop({ type: Date, default: null })
+  confirmedAt!: Date | null;
+}
+export const TaskPartSchema = SchemaFactory.createForClass(TaskPart);
+
+/** Đang chờ phối hợp: chờ ai / việc gì (B4). */
+@Schema({ _id: false })
+export class TaskWaiting {
+  @Prop({ required: true })
+  note!: string;
+
+  @Prop({ type: Types.ObjectId, ref: 'User', required: true })
+  byId!: Types.ObjectId;
+
+  @Prop({ type: Date, required: true })
+  since!: Date;
+}
+export const TaskWaitingSchema = SchemaFactory.createForClass(TaskWaiting);
+
+/** Đề nghị gia hạn đang chờ Trưởng ban quyết (C6). Duyệt / từ chối thì xoá. */
+@Schema({ _id: false })
+export class TaskExtensionRequest {
+  /** Hạn mới đề nghị, YYYY-MM-DD. */
+  @Prop({ required: true })
+  dueDate!: string;
+
+  @Prop({ required: true })
+  reason!: string;
+
+  @Prop({ type: Types.ObjectId, ref: 'User', required: true })
+  byId!: Types.ObjectId;
+
+  @Prop({ type: Date, required: true })
+  at!: Date;
+}
+export const TaskExtensionRequestSchema =
+  SchemaFactory.createForClass(TaskExtensionRequest);
+
+/**
  * Người phối hợp đánh dấu xong phần việc của mình - chỉ là dấu riêng của người
  * đó, không đổi trạng thái nhiệm vụ (chủ trì / người xử lý chính mới báo hoàn
  * thành cả nhiệm vụ).
@@ -137,6 +206,14 @@ export class Task {
   /** Căn cứ: kế hoạch, công văn, ý kiến chỉ huy... */
   @Prop({ trim: true, default: '' })
   basis!: string;
+
+  /** Lĩnh vực / mặt công tác (B1) - danh mục `fields`. */
+  @Prop({ type: Types.ObjectId, ref: 'Field', default: null, index: true })
+  fieldId!: Types.ObjectId | null;
+
+  /** Sản phẩm đầu ra (B1). */
+  @Prop({ trim: true, default: '' })
+  output!: string;
 
   /** Bản tự khai chưa duyệt thì chưa có - người duyệt đặt (S3). */
   @Prop({ type: String, enum: TASK_TYPES, default: null })
@@ -189,18 +266,45 @@ export class Task {
   @Prop({ type: String, default: null })
   startDate!: string | null;
 
+  /** Hạn hiện hành - đã tính các lần gia hạn / điều chỉnh. Quá hạn so với hạn này. */
   @Prop({ type: String, default: null })
   dueDate!: string | null;
+
+  /**
+   * Hạn gốc lúc giao (hoặc lúc bản tự khai được chốt) - không bao giờ đổi
+   * theo gia hạn (đề cương §3, §5). null (dữ liệu cũ) = chưa từng đổi hạn,
+   * tức bằng `dueDate`.
+   */
+  @Prop({ type: String, default: null })
+  originalDueDate!: string | null;
+
+  /** Số lần hạn bị lùi (gia hạn được duyệt hoặc người giao sửa lùi hạn). */
+  @Prop({ default: 0, min: 0 })
+  extensionCount!: number;
+
+  @Prop({ type: TaskExtensionRequestSchema, default: null })
+  extensionRequest!: TaskExtensionRequest | null;
 
   /** Ngày giao / ngày bản tự khai được chốt. */
   @Prop({ type: Date, default: null })
   assignedAt!: Date | null;
 
+  /** Có công việc thành phần thì server tự tính, không nhập tay. */
   @Prop({ default: 0, min: 0, max: 100 })
   progress!: number;
 
+  @Prop({ type: [TaskPartSchema], default: [] })
+  parts!: Types.DocumentArray<TaskPart>;
+
   @Prop({ type: String, enum: TASK_STATUSES, required: true, index: true })
   status!: TaskStatus;
+
+  /** Tình trạng con khi đang thực hiện - xem WORK_STATES. */
+  @Prop({ type: String, enum: WORK_STATES, default: null })
+  workState!: WorkState | null;
+
+  @Prop({ type: TaskWaitingSchema, default: null })
+  waiting!: TaskWaiting | null;
 
   /** Bản tự khai việc ĐÃ LÀM XONG (S9) - chốt là thành Đã hoàn thành luôn. */
   @Prop({ default: false })

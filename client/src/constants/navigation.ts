@@ -1,10 +1,13 @@
 import type { LucideIcon } from "lucide-react";
 import {
+  CalendarRange,
   ClipboardList,
+  FolderKanban,
   Gauge,
   KeyRound,
   Network,
   Settings,
+  Shapes,
   Shield,
   UserCog,
   Users,
@@ -56,6 +59,20 @@ export const NAV_ITEMS: NavItem[] = [
     permissions: [PERM.TASK_VIEW],
   },
   {
+    title: "Kế hoạch",
+    href: "/plans",
+    icon: CalendarRange,
+    permissions: [PERM.PLAN_VIEW],
+  },
+  {
+    // Phân hệ 07–14 (huấn luyện, hội thi, ATVSLĐ, CVĐ50, xe máy, kho trạm,
+    // đề tài, khắc phục): một menu, mỗi phân hệ một tab.
+    title: "Hồ sơ chuyên ngành",
+    href: "/dossiers",
+    icon: FolderKanban,
+    permissions: [PERM.DOSSIER_VIEW],
+  },
+  {
     title: "Tổ chức",
     icon: Network,
     // Không đặt quyền ở nhóm: mỗi mục con tự quyết, nhóm hiện khi còn mục nào.
@@ -95,6 +112,14 @@ export const NAV_ITEMS: NavItem[] = [
         icon: UserCog,
         permissions: [PERM.SUPERVISION_MANAGE],
         roles: ["HEAD"],
+      },
+      {
+        // Danh mục lĩnh vực (B1) - ai đăng nhập cũng đọc được qua API, nhưng
+        // trang quản lý chỉ hiện với người được sửa danh mục.
+        title: "Lĩnh vực",
+        href: "/organization/fields",
+        icon: Shapes,
+        permissions: [PERM.CATALOG_MANAGE],
       },
     ],
   },

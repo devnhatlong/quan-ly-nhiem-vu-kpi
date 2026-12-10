@@ -13,7 +13,21 @@ export type TaskStatus =
   | "PENDING_CONFIRMATION"
   | "COMPLETED"
   | "CANCELLED";
+/** Tình trạng con khi Đang thực hiện (B4). */
+export type WorkState = "NOT_STARTED" | "ACTIVE" | "WAITING";
 export type TaskType = "REGULAR" | "UNEXPECTED" | "KEY";
+
+export type TaskPart = {
+  _id: string;
+  title: string;
+  /** % trên tổng 100. */
+  weight: number;
+  progress: number;
+  output: string;
+  dueDate: string | null;
+  confirmedById: string | null;
+  confirmedAt: string | null;
+};
 export type TaskPriority = "NORMAL" | "HIGH" | "VERY_HIGH";
 export type TaskEvaluation =
   "EXCELLENT" | "GOOD" | "COMPLETED" | "NOT_COMPLETED";
@@ -75,6 +89,10 @@ export type Task = {
   source: TaskSource;
   content: string;
   basis: string;
+  /** Lĩnh vực (B1) - id trong danh mục `/fields`. */
+  fieldId?: string | null;
+  /** Sản phẩm đầu ra (B1). */
+  output?: string;
   type: TaskType | null;
   priority: TaskPriority | null;
   createdById: TaskPerson;
@@ -88,10 +106,31 @@ export type Task = {
   /** Người phối hợp đã xong phần việc của mình (không đóng nhiệm vụ). */
   collaboratorDone?: Array<{ userId: string; at: string; note: string }>;
   startDate: string | null;
+  /** Hạn hiện hành (đã tính gia hạn). */
   dueDate: string | null;
+  /** Hạn gốc lúc giao; null (dữ liệu cũ) = chưa đổi, bằng dueDate. */
+  originalDueDate?: string | null;
+  /** Số lần hạn bị lùi. */
+  extensionCount?: number;
+  /** Đề nghị gia hạn đang chờ Trưởng ban. */
+  extensionRequest?: {
+    dueDate: string;
+    reason: string;
+    byId: TaskPerson;
+    at: string;
+  } | null;
   assignedAt: string | null;
+  /** Có công việc thành phần thì server tự tính. */
   progress: number;
+  parts?: TaskPart[];
+  /** Σ trọng số các phần đã được xác nhận (server tính). */
+  confirmedProgress?: number;
   status: TaskStatus;
+  /** Chỉ có khi Đang thực hiện (server suy cho dữ liệu cũ). */
+  workState?: WorkState | null;
+  waiting?: { note: string; byId: string; since: string } | null;
+  /** Cờ quá hạn server tính theo ngày nghiệp vụ. */
+  overdue?: boolean;
   reportedDone: boolean;
   result: string;
   attachments: TaskAttachment[];
@@ -136,7 +175,15 @@ export type TaskHistoryEntry = {
     | "REPORTED"
     | "COMMENT"
     | "PART_DONE"
-    | "PART_UNDONE";
+    | "PART_UNDONE"
+    | "EXTENSION_REQUESTED"
+    | "EXTENSION_APPROVED"
+    | "EXTENSION_REJECTED"
+    | "WAITING"
+    | "RESUMED"
+    | "PARTS_UPDATED"
+    | "PART_CONFIRMED"
+    | "PART_UNCONFIRMED";
   note: string;
   changes: Array<{ field: string; from: string; to: string }>;
   attachments?: TaskAttachment[];
@@ -160,6 +207,19 @@ export type TaskCapabilities = {
   /** Người phối hợp đánh dấu xong / bỏ đánh dấu phần việc của mình. */
   partDone: boolean;
   partUndo: boolean;
+  /** Người xử lý chính / chủ trì đề nghị gia hạn. */
+  requestExtension: boolean;
+  /** Trưởng ban duyệt / từ chối đề nghị gia hạn. */
+  decideExtension: boolean;
+  /** Sửa danh sách công việc thành phần. */
+  editParts: boolean;
+  /** Người xử lý chính cập nhật tiến độ từng phần. */
+  partProgress: boolean;
+  /** Người giao / Trưởng ban xác nhận phần đã xong. */
+  confirmPart: boolean;
+  /** Người xử lý chính báo chờ phối hợp / tiếp tục. */
+  wait: boolean;
+  resume: boolean;
 };
 
 export type TaskDetail = {
@@ -193,6 +253,8 @@ export function personTag(p: PickPerson) {
 export type AssignTaskInput = {
   content: string;
   basis?: string;
+  fieldId?: string | null;
+  output?: string;
   type: TaskType;
   priority: TaskPriority;
   ownerId: string;
@@ -205,6 +267,8 @@ export type AssignTaskInput = {
 export type SelfReportInput = {
   content?: string;
   basis?: string;
+  fieldId?: string | null;
+  output?: string;
   collaboratorIds?: string[];
   startDate?: string;
   dueDate?: string;
@@ -233,6 +297,12 @@ export const STATUS_LABELS: Record<TaskStatus, string> = {
   CANCELLED: "Đã huỷ",
 };
 
+export const WORK_STATE_LABELS: Record<WorkState, string> = {
+  NOT_STARTED: "Chưa thực hiện",
+  ACTIVE: "Đang thực hiện",
+  WAITING: "Chờ phối hợp",
+};
+
 export const TYPE_LABELS: Record<TaskType, string> = {
   REGULAR: "Thường xuyên",
   UNEXPECTED: "Đột xuất",
@@ -255,6 +325,8 @@ export const EVALUATION_LABELS: Record<TaskEvaluation, string> = {
 export const FIELD_LABELS: Record<string, string> = {
   content: "Nội dung",
   basis: "Căn cứ",
+  field: "Lĩnh vực",
+  output: "Sản phẩm",
   type: "Loại",
   priority: "Mức độ ưu tiên",
   owner: "Chủ trì",
@@ -267,6 +339,7 @@ export const FIELD_LABELS: Record<string, string> = {
   evaluation: "Đánh giá",
   status: "Trạng thái",
   progress: "Tiến độ",
+  partProgress: "Tiến độ phần việc",
 };
 
 export const HISTORY_LABELS: Record<TaskHistoryEntry["action"], string> = {
@@ -284,7 +357,20 @@ export const HISTORY_LABELS: Record<TaskHistoryEntry["action"], string> = {
   COMMENT: "Ý kiến",
   PART_DONE: "Phối hợp xong phần việc",
   PART_UNDONE: "Bỏ đánh dấu xong phần việc",
+  EXTENSION_REQUESTED: "Đề nghị gia hạn",
+  EXTENSION_APPROVED: "Đồng ý gia hạn",
+  EXTENSION_REJECTED: "Không đồng ý gia hạn",
+  WAITING: "Chờ phối hợp",
+  RESUMED: "Tiếp tục thực hiện",
+  PARTS_UPDATED: "Sửa công việc thành phần",
+  PART_CONFIRMED: "Xác nhận phần việc",
+  PART_UNCONFIRMED: "Bỏ xác nhận phần việc",
 };
+
+/** Hạn gốc (dữ liệu cũ chưa lưu thì bằng hạn hiện hành). */
+export function originalDueOf(task: Task): string | null {
+  return task.originalDueDate ?? task.dueDate;
+}
 
 /** Người xử lý chính hiện tại (dữ liệu cũ chưa có thì là chủ trì). */
 export function handlerOf(task: Task): TaskPerson {
@@ -323,13 +409,29 @@ export const taskKeys = {
   people: (purpose: PickPurpose) => ["tasks", "people", purpose] as const,
 };
 
-export function fetchTasks(params: {
-  view: TaskView;
+export type TaskListFilters = {
   status?: TaskStatus | "";
-  q?: string;
-  page: number;
-  limit: number;
-}): Promise<PaginatedResult<Task>> {
+  workState?: WorkState | "";
+  type?: TaskType | "";
+  /** Lĩnh vực (B1). */
+  fieldId?: string;
+  priority?: TaskPriority | "";
+  /** Chủ trì / xử lý chính / phối hợp. */
+  personId?: string;
+  dueFrom?: string;
+  dueTo?: string;
+  overdue?: boolean;
+  extensionPending?: boolean;
+};
+
+export function fetchTasks(
+  params: TaskListFilters & {
+    view: TaskView;
+    q?: string;
+    page: number;
+    limit: number;
+  },
+): Promise<PaginatedResult<Task>> {
   return unwrapPaginated(
     api.get<ApiResponse<Task[]>>("/tasks", {
       params: {
@@ -337,6 +439,15 @@ export function fetchTasks(params: {
         page: params.page,
         limit: params.limit,
         ...(params.status ? { status: params.status } : {}),
+        ...(params.workState ? { workState: params.workState } : {}),
+        ...(params.type ? { type: params.type } : {}),
+        ...(params.fieldId ? { fieldId: params.fieldId } : {}),
+        ...(params.priority ? { priority: params.priority } : {}),
+        ...(params.personId ? { personId: params.personId } : {}),
+        ...(params.dueFrom ? { dueFrom: params.dueFrom } : {}),
+        ...(params.dueTo ? { dueTo: params.dueTo } : {}),
+        ...(params.overdue ? { overdue: true } : {}),
+        ...(params.extensionPending ? { extensionPending: true } : {}),
         ...(params.q?.trim() ? { q: params.q.trim() } : {}),
       },
     }),
@@ -461,6 +572,74 @@ export function markPartUndone(id: string) {
 /** Người phối hợp đã xong phần việc chưa (chỉ tính người còn là phối hợp). */
 export function partDoneOf(task: Task, userId: string) {
   return (task.collaboratorDone ?? []).find((d) => d.userId === userId) ?? null;
+}
+
+export type TaskPartInput = {
+  id?: string;
+  title: string;
+  weight: number;
+  output?: string;
+  dueDate?: string;
+};
+
+export function saveTaskParts(id: string, parts: TaskPartInput[]) {
+  return api
+    .put<ApiResponse<Saved>>(`/tasks/${id}/parts`, { parts })
+    .then((r) => r.data);
+}
+
+export function updatePartProgress(
+  id: string,
+  partId: string,
+  input: { progress: number; note: string; attachmentIds?: string[] },
+) {
+  return api
+    .post<ApiResponse<Saved>>(`/tasks/${id}/parts/${partId}/progress`, input)
+    .then((r) => r.data);
+}
+
+export function confirmTaskPart(id: string, partId: string, confirm: boolean) {
+  return api
+    .post<ApiResponse<Saved>>(
+      `/tasks/${id}/parts/${partId}/${confirm ? "confirm" : "unconfirm"}`,
+    )
+    .then((r) => r.data);
+}
+
+export function setTaskWaiting(id: string, note: string) {
+  return api
+    .post<ApiResponse<Saved>>(`/tasks/${id}/waiting`, { note })
+    .then((r) => r.data);
+}
+
+export function resumeTask(id: string) {
+  return api
+    .post<ApiResponse<Saved>>(`/tasks/${id}/resume`)
+    .then((r) => r.data);
+}
+
+export function requestExtension(
+  id: string,
+  input: { dueDate: string; reason: string },
+) {
+  return api
+    .post<ApiResponse<Saved>>(`/tasks/${id}/extension`, input)
+    .then((r) => r.data);
+}
+
+export function approveExtension(
+  id: string,
+  input: { dueDate?: string; note?: string },
+) {
+  return api
+    .post<ApiResponse<Saved>>(`/tasks/${id}/extension/approve`, input)
+    .then((r) => r.data);
+}
+
+export function rejectExtension(id: string, reason: string) {
+  return api
+    .post<ApiResponse<Saved>>(`/tasks/${id}/extension/reject`, { reason })
+    .then((r) => r.data);
 }
 
 export function commentTask(

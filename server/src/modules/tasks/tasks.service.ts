@@ -17,6 +17,7 @@ import {
   DepartmentDocument,
 } from '@/modules/departments/schemas/department.schema';
 import { NotificationsService } from '@/modules/notifications/notifications.service';
+import { FieldsService } from '@/modules/fields/fields.service';
 import {
   mimeTypeFor,
   parseClassification,
@@ -28,18 +29,24 @@ import {
   type FieldChange,
 } from './schemas/task-history.schema';
 import {
+  ApproveExtensionDto,
   ApproveTaskDto,
   CancelTaskDto,
   CommentTaskDto,
   CreateAssignedTaskDto,
   ForwardTaskDto,
   PartDoneDto,
+  PartProgressDto,
   ProgressTaskDto,
+  RejectExtensionDto,
   ReportDoneDto,
+  RequestExtensionDto,
   ReturnTaskDto,
+  SaveTaskPartsDto,
   SelfReportDto,
   TaskListQueryDto,
   UpdateAssignedTaskDto,
+  WaitingDto,
 } from './dto/task.dto';
 import {
   BUSINESS_TIMEZONE,
@@ -58,7 +65,7 @@ type Person = {
 };
 
 /** Người đang thao tác, đọc lại từ CSDL mỗi request (vai trò, Ban, phạm vi). */
-type Actor = {
+export type Actor = {
   id: Types.ObjectId;
   uid: string;
   name: string;
@@ -122,6 +129,70 @@ function businessYear(date = new Date()) {
   }).format(date);
 }
 
+type PartLike = {
+  weight: number;
+  progress: number;
+  confirmedById?: unknown;
+};
+
+/** Tiến độ nhiệm vụ = Σ trọng số × tiến độ phần (đề cương DEMO 02). */
+function partsProgress(parts: PartLike[]) {
+  const sum = parts.reduce((acc, p) => acc + p.weight * p.progress, 0);
+  return Math.min(100, Math.round(sum / 100));
+}
+
+/** Tiến độ đã xác nhận = Σ trọng số các phần đã được xác nhận xong. */
+export function confirmedProgress(parts: PartLike[] = []) {
+  return Math.min(
+    100,
+    parts.reduce((acc, p) => acc + (p.confirmedById ? p.weight : 0), 0),
+  );
+}
+
+/** Quá hạn: còn mở (đang làm / chờ xác nhận) và hạn hiện hành đã qua. */
+function isOverdue(task: { status: TaskStatus; dueDate?: string | null }) {
+  return (
+    (task.status === 'IN_PROGRESS' || task.status === 'PENDING_CONFIRMATION') &&
+    Boolean(task.dueDate) &&
+    task.dueDate! < businessToday()
+  );
+}
+
+/**
+ * Trường tính ra trả kèm nhiệm vụ: cờ quá hạn, tình trạng con (dữ liệu cũ suy
+ * từ tiến độ), tiến độ đã xác nhận.
+ */
+function withDerived<
+  T extends {
+    status: TaskStatus;
+    dueDate?: string | null;
+    progress: number;
+    workState?: string | null;
+    parts?: PartLike[];
+  },
+>(task: T) {
+  const workState =
+    task.status === 'IN_PROGRESS'
+      ? (task.workState ?? (task.progress > 0 ? 'ACTIVE' : 'NOT_STARTED'))
+      : null;
+  return {
+    ...task,
+    workState,
+    overdue: isOverdue(task),
+    confirmedProgress: confirmedProgress(task.parts),
+  };
+}
+
+/** Hôm nay YYYY-MM-DD theo giờ nghiệp vụ - so với dueDate để biết quá hạn. */
+function businessToday(date = new Date()) {
+  return new Intl.DateTimeFormat('en-CA', {
+    timeZone: BUSINESS_TIMEZONE,
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+  }).format(date);
+}
+
 /**
  * Nhiệm vụ: giao từ trên xuống, tự khai gửi lên, duyệt 2 cấp, huỷ, lịch sử.
  * Nghiệp vụ theo docs/xac-nhan-nghiep-vu.md (G1–G4, S1–S9, C3, C8, K1, K2).
@@ -136,6 +207,7 @@ export class TasksService {
     @InjectModel(Department.name)
     private readonly departmentModel: Model<DepartmentDocument>,
     private readonly notifications: NotificationsService,
+    private readonly fields: FieldsService,
   ) {}
 
   // ================================================================ đọc
@@ -158,6 +230,48 @@ export class TasksService {
         $or: [{ code: regex }, { content: regex }, { basis: regex }],
       });
     }
+    if (query.type) and.push({ type: query.type });
+    if (query.fieldId) and.push({ fieldId: new Types.ObjectId(query.fieldId) });
+    if (query.priority) and.push({ priority: query.priority });
+    if (query.personId) {
+      const person = new Types.ObjectId(query.personId);
+      and.push({
+        $or: [
+          { ownerId: person },
+          { handlerId: person },
+          { collaboratorIds: person },
+        ],
+      });
+    }
+    if (query.dueFrom || query.dueTo) {
+      and.push({
+        dueDate: {
+          ...(query.dueFrom ? { $gte: query.dueFrom } : {}),
+          ...(query.dueTo ? { $lte: query.dueTo } : {}),
+        },
+      });
+    }
+    if (query.overdue) {
+      and.push({
+        // Cùng cách tính với nhãn QUÁ HẠN trên giao diện (task-badges.tsx).
+        status: { $in: ['IN_PROGRESS', 'PENDING_CONFIRMATION'] },
+        dueDate: { $ne: null, $lt: businessToday() },
+      });
+    }
+    if (query.extensionPending) and.push({ extensionRequest: { $ne: null } });
+    if (query.workState) {
+      // Dữ liệu cũ chưa có workState: 0% là chưa thực hiện, >0% là đang làm.
+      const legacy =
+        query.workState === 'NOT_STARTED'
+          ? [{ workState: null, progress: 0 }]
+          : query.workState === 'ACTIVE'
+            ? [{ workState: null, progress: { $gt: 0 } }]
+            : [];
+      and.push({
+        status: 'IN_PROGRESS',
+        $or: [{ workState: query.workState }, ...legacy],
+      });
+    }
     const filter = { $and: and };
 
     const [rows, total] = await Promise.all([
@@ -178,7 +292,12 @@ export class TasksService {
       this.taskModel.countDocuments(filter),
     ]);
 
-    return buildPaginatedResponse(rows, total, page, limit);
+    return buildPaginatedResponse(
+      rows.map((row) => withDerived(row)),
+      total,
+      page,
+      limit,
+    );
   }
 
   /** Số lượng cho các tab của trang danh sách. */
@@ -214,6 +333,7 @@ export class TasksService {
       { path: 'review.deputyId', select: PERSON_FIELDS },
       { path: 'approvedById', select: PERSON_FIELDS },
       { path: 'confirmedById', select: PERSON_FIELDS },
+      { path: 'extensionRequest.byId', select: PERSON_FIELDS },
     ]);
     const history = await this.historyModel
       .find({ taskId: task._id })
@@ -222,7 +342,7 @@ export class TasksService {
     return {
       message: 'OK',
       data: {
-        task: task.toObject(),
+        task: withDerived(task.toObject()),
         history,
         can,
       },
@@ -318,6 +438,8 @@ export class TasksService {
       source: 'ASSIGNED',
       content: dto.content,
       basis: dto.basis ?? '',
+      fieldId: await this.fields.assertUsable(dto.fieldId),
+      output: dto.output ?? '',
       type: dto.type,
       priority: dto.priority,
       createdById: actor.id,
@@ -327,8 +449,10 @@ export class TasksService {
       collaboratorIds,
       startDate: dto.startDate ?? null,
       dueDate: dto.dueDate,
+      originalDueDate: dto.dueDate,
       assignedAt: new Date(),
       status: 'IN_PROGRESS',
+      workState: 'NOT_STARTED',
       attachments,
     });
     await this.log(
@@ -405,10 +529,13 @@ export class TasksService {
     }
     if (dto.content !== undefined) task.content = dto.content;
     if (dto.basis !== undefined) task.basis = dto.basis;
+    await this.applyFieldOutput(task, dto);
     if (dto.type !== undefined) task.type = dto.type;
     if (dto.priority !== undefined) task.priority = dto.priority;
     if (dto.startDate !== undefined) task.startDate = dto.startDate || null;
-    if (dto.dueDate !== undefined) task.dueDate = dto.dueDate;
+    if (dto.dueDate !== undefined && dto.dueDate !== task.dueDate) {
+      this.moveDueDate(task, dto.dueDate);
+    }
     this.assertDates(task.startDate, task.dueDate);
     if (dto.attachmentIds !== undefined) {
       task.attachments = await this.resolveAttachments(
@@ -446,6 +573,8 @@ export class TasksService {
       source: 'SELF_REPORTED',
       content: dto.content ?? '',
       basis: dto.basis ?? '',
+      fieldId: await this.fields.assertUsable(dto.fieldId),
+      output: dto.output ?? '',
       createdById: actor.id,
       ownerId: actor.id,
       handlerId: actor.id,
@@ -477,6 +606,7 @@ export class TasksService {
     const before = await this.snapshot(task);
     if (dto.content !== undefined) task.content = dto.content;
     if (dto.basis !== undefined) task.basis = dto.basis;
+    await this.applyFieldOutput(task, dto);
     if (dto.collaboratorIds !== undefined) {
       task.collaboratorIds = await this.assertSelfReportCollaborators(
         actor,
@@ -678,10 +808,13 @@ export class TasksService {
           type,
           priority,
           status: done ? 'COMPLETED' : 'IN_PROGRESS',
+          workState: done ? null : task.progress > 0 ? 'ACTIVE' : 'NOT_STARTED',
           review: null,
           lastReturn: null,
           approvedById: actor.id,
           assignedAt: now,
+          // Bản tự khai được chốt: hạn lúc này là hạn gốc.
+          originalDueDate: task.dueDate ?? null,
           ...(done
             ? {
                 progress: 100,
@@ -792,6 +925,7 @@ export class TasksService {
               // Báo cáo hoàn thành bị trả thì quay về Đang thực hiện (C2);
               // bản tự khai bị trả thì về người lập sửa.
               status: completion ? 'IN_PROGRESS' : 'RETURNED',
+              ...(completion ? { workState: 'ACTIVE' } : {}),
               review: null,
               proposal: null,
               lastReturn: event,
@@ -851,6 +985,9 @@ export class TasksService {
         $set: {
           status: 'CANCELLED',
           review: null,
+          extensionRequest: null,
+          workState: null,
+          waiting: null,
           cancellation: { byId: actor.id, at: new Date(), reason: dto.reason },
         },
       },
@@ -1049,7 +1186,9 @@ export class TasksService {
     const task = await this.requireVisible(actor, id);
     if (!this.capabilities(actor, task).progress) {
       throw new ForbiddenException(
-        'Chỉ người xử lý chính cập nhật tiến độ khi nhiệm vụ đang thực hiện.',
+        task.parts?.length
+          ? 'Nhiệm vụ có công việc thành phần - cập nhật tiến độ từng phần.'
+          : 'Chỉ người xử lý chính cập nhật tiến độ khi nhiệm vụ đang thực hiện.',
       );
     }
     const attachments = await this.resolveAttachments(
@@ -1059,8 +1198,19 @@ export class TasksService {
     );
     const from = task.progress;
     const updated = await this.taskModel.findOneAndUpdate(
-      { _id: task._id, status: 'IN_PROGRESS', ...this.handlerIs(actor.id) },
-      { $set: { progress: dto.progress } },
+      {
+        _id: task._id,
+        status: 'IN_PROGRESS',
+        'parts.0': { $exists: false },
+        ...this.handlerIs(actor.id),
+      },
+      {
+        $set: {
+          progress: dto.progress,
+          // Đang chờ phối hợp thì giữ; còn lại là đã bắt tay vào làm.
+          ...(task.workState === 'WAITING' ? {} : { workState: 'ACTIVE' }),
+        },
+      },
       { new: true },
     );
     if (!updated)
@@ -1078,6 +1228,511 @@ export class TasksService {
       attachments,
     );
     return { message: 'Đã cập nhật tiến độ.', data: { id } };
+  }
+
+  // ======================================= công việc thành phần (B3)
+
+  /**
+   * Lưu cả danh sách công việc thành phần (thêm / sửa / bỏ). Tổng trọng số
+   * phải bằng 100. Phần cũ giữ nguyên tiến độ và xác nhận.
+   */
+  async saveParts(jwt: JwtPayloadUser, id: string, dto: SaveTaskPartsDto) {
+    const actor = await this.loadActor(jwt);
+    const task = await this.requireVisible(actor, id);
+    if (!this.capabilities(actor, task).editParts) {
+      throw new ForbiddenException(
+        'Bạn không sửa được công việc thành phần của nhiệm vụ này.',
+      );
+    }
+    const total = dto.parts.reduce((sum, p) => sum + p.weight, 0);
+    if (dto.parts.length && total !== 100) {
+      throw new BadRequestException(
+        `Tổng trọng số phải bằng 100% (hiện ${total}%).`,
+      );
+    }
+    for (const p of dto.parts) this.assertDates(null, p.dueDate);
+    const existing = new Map(
+      (task.parts ?? []).map((p) => [String(p._id), p] as const),
+    );
+    const parts = dto.parts.map((input) => {
+      const old = input.id ? existing.get(input.id) : undefined;
+      if (input.id && !old) {
+        throw new BadRequestException(
+          'Công việc thành phần không còn - tải lại trang.',
+        );
+      }
+      return {
+        _id: old?._id ?? new Types.ObjectId(),
+        title: input.title,
+        weight: input.weight,
+        output: input.output ?? '',
+        dueDate: input.dueDate ?? null,
+        progress: old?.progress ?? 0,
+        confirmedById: old?.confirmedById ?? null,
+        confirmedAt: old?.confirmedAt ?? null,
+      };
+    });
+    const progress = parts.length ? partsProgress(parts) : task.progress;
+    const updated = await this.taskModel.findOneAndUpdate(
+      { _id: task._id, status: 'IN_PROGRESS', updatedAt: task.updatedAt },
+      { $set: { parts, progress } },
+      { new: true },
+    );
+    if (!updated)
+      throw new ConflictException(
+        'Nhiệm vụ vừa được người khác cập nhật - tải lại trang.',
+      );
+    await this.log(
+      updated,
+      actor,
+      'PARTS_UPDATED',
+      parts.length
+        ? parts
+            .map(
+              (p, i) =>
+                `${i + 1}. ${p.title} - ${p.weight}%${p.output ? ` - ${p.output}` : ''}`,
+            )
+            .join('\n')
+        : 'Bỏ toàn bộ công việc thành phần',
+      progress !== task.progress
+        ? [{ field: 'progress', from: `${task.progress}%`, to: `${progress}%` }]
+        : [],
+    );
+    return { message: 'Đã lưu công việc thành phần.', data: { id } };
+  }
+
+  /** Người xử lý chính cập nhật tiến độ một phần - tiến độ chung tự tính lại. */
+  async updatePartProgress(
+    jwt: JwtPayloadUser,
+    id: string,
+    partId: string,
+    dto: PartProgressDto,
+  ) {
+    const actor = await this.loadActor(jwt);
+    const task = await this.requireVisible(actor, id);
+    if (!this.capabilities(actor, task).partProgress) {
+      throw new ForbiddenException(
+        'Chỉ người xử lý chính cập nhật tiến độ khi nhiệm vụ đang thực hiện.',
+      );
+    }
+    const part = task.parts.find((p) => sameId(p._id, partId));
+    if (!part)
+      throw new NotFoundException('Không tìm thấy công việc thành phần.');
+    const attachments = await this.resolveAttachments(
+      actor,
+      dto.attachmentIds ?? [],
+      [],
+    );
+    const fromPart = part.progress;
+    const fromTotal = task.progress;
+    const unconfirm = Boolean(part.confirmedById) && dto.progress < 100;
+    const parts = task.parts.map((p) =>
+      sameId(p._id, partId)
+        ? {
+            ...p.toObject(),
+            progress: dto.progress,
+            // Hạ tiến độ phần đã xác nhận thì xác nhận không còn đúng.
+            ...(unconfirm ? { confirmedById: null, confirmedAt: null } : {}),
+          }
+        : p.toObject(),
+    );
+    const progress = partsProgress(parts);
+    const updated = await this.taskModel.findOneAndUpdate(
+      {
+        _id: task._id,
+        status: 'IN_PROGRESS',
+        updatedAt: task.updatedAt,
+        ...this.handlerIs(actor.id),
+      },
+      {
+        $set: {
+          parts,
+          progress,
+          ...(task.workState === 'WAITING' ? {} : { workState: 'ACTIVE' }),
+        },
+      },
+      { new: true },
+    );
+    if (!updated)
+      throw new ConflictException(
+        'Nhiệm vụ vừa được người khác cập nhật - tải lại trang.',
+      );
+    const changes: FieldChange[] = [];
+    if (fromPart !== dto.progress)
+      changes.push({
+        field: 'partProgress',
+        from: `${fromPart}%`,
+        to: `${dto.progress}%`,
+      });
+    if (fromTotal !== progress)
+      changes.push({
+        field: 'progress',
+        from: `${fromTotal}%`,
+        to: `${progress}%`,
+      });
+    await this.log(
+      updated,
+      actor,
+      'PROGRESS',
+      noteLines(
+        ['Công việc', part.title],
+        ['Nội dung', dto.note],
+        ['Ghi chú', unconfirm ? 'Bỏ xác nhận vì hạ tiến độ' : ''],
+      ),
+      changes,
+      attachments,
+    );
+    return { message: 'Đã cập nhật tiến độ.', data: { id } };
+  }
+
+  /** Người giao / Trưởng ban xác nhận (hoặc bỏ xác nhận) một phần đã xong. */
+  async confirmPart(
+    jwt: JwtPayloadUser,
+    id: string,
+    partId: string,
+    confirm: boolean,
+  ) {
+    const actor = await this.loadActor(jwt);
+    const task = await this.requireVisible(actor, id);
+    if (!this.capabilities(actor, task).confirmPart) {
+      throw new ForbiddenException(
+        'Chỉ người giao hoặc Trưởng ban xác nhận công việc thành phần.',
+      );
+    }
+    const part = task.parts.find((p) => sameId(p._id, partId));
+    if (!part)
+      throw new NotFoundException('Không tìm thấy công việc thành phần.');
+    if (confirm && part.progress < 100) {
+      throw new BadRequestException(
+        'Công việc thành phần chưa đạt 100% - chưa xác nhận được.',
+      );
+    }
+    if (confirm === Boolean(part.confirmedById)) {
+      return { message: 'Không có thay đổi.', data: { id } };
+    }
+    const updated = await this.taskModel.findOneAndUpdate(
+      { _id: task._id, status: 'IN_PROGRESS', 'parts._id': part._id },
+      {
+        $set: {
+          'parts.$.confirmedById': confirm ? actor.id : null,
+          'parts.$.confirmedAt': confirm ? new Date() : null,
+        },
+      },
+      { new: true },
+    );
+    if (!updated)
+      throw new ConflictException(
+        'Nhiệm vụ vừa được người khác cập nhật - tải lại trang.',
+      );
+    await this.log(
+      updated,
+      actor,
+      confirm ? 'PART_CONFIRMED' : 'PART_UNCONFIRMED',
+      noteLines(
+        ['Công việc', part.title],
+        ['Trọng số', `${part.weight}%`],
+        ['Tiến độ đã xác nhận', `${confirmedProgress(updated.parts)}%`],
+      ),
+    );
+    await this.notifications.notify(
+      [
+        {
+          userId: this.handlerOf(task),
+          kind: confirm ? 'APPROVED' : 'INFORM',
+          title: `${confirm ? 'Xác nhận' : 'Bỏ xác nhận'} phần việc ${task.code}`,
+          body: `${actor.name}: ${part.title}`,
+          href: `/tasks/${id}`,
+        },
+      ],
+      { skipUserId: actor.id },
+    );
+    return {
+      message: confirm ? 'Đã xác nhận phần việc.' : 'Đã bỏ xác nhận.',
+      data: { id },
+    };
+  }
+
+  // ============================================ chờ phối hợp (B4)
+
+  /**
+   * Người xử lý chính báo đang chờ phối hợp (chờ ai, việc gì). Hạn gốc giữ
+   * nguyên - chờ phối hợp không tự gia hạn (đề cương DEMO 04).
+   */
+  async setWaiting(jwt: JwtPayloadUser, id: string, dto: WaitingDto) {
+    const actor = await this.loadActor(jwt);
+    const task = await this.requireVisible(actor, id);
+    if (!this.capabilities(actor, task).wait) {
+      throw new ForbiddenException(
+        'Chỉ người xử lý chính báo chờ phối hợp khi nhiệm vụ đang thực hiện.',
+      );
+    }
+    const updated = await this.taskModel.findOneAndUpdate(
+      {
+        _id: task._id,
+        status: 'IN_PROGRESS',
+        workState: { $ne: 'WAITING' },
+        ...this.handlerIs(actor.id),
+      },
+      {
+        $set: {
+          workState: 'WAITING',
+          waiting: { note: dto.note, byId: actor.id, since: new Date() },
+        },
+      },
+      { new: true },
+    );
+    if (!updated)
+      throw new ConflictException(
+        'Nhiệm vụ vừa được người khác cập nhật - tải lại trang.',
+      );
+    await this.log(updated, actor, 'WAITING', `Chờ: ${dto.note}`);
+    await this.notifications.notify(
+      [task.ownerId, task.assignerId, task.forwardedById].map((userId) => ({
+        userId,
+        kind: 'INFORM' as const,
+        title: `Chờ phối hợp ${task.code}`,
+        body: `${actor.name}: ${dto.note}`,
+        href: `/tasks/${id}`,
+      })),
+      { skipUserId: actor.id },
+    );
+    return { message: 'Đã chuyển sang chờ phối hợp.', data: { id } };
+  }
+
+  async resumeWork(jwt: JwtPayloadUser, id: string) {
+    const actor = await this.loadActor(jwt);
+    const task = await this.requireVisible(actor, id);
+    if (!this.capabilities(actor, task).resume) {
+      throw new ForbiddenException('Nhiệm vụ không ở trạng thái chờ phối hợp.');
+    }
+    const updated = await this.taskModel.findOneAndUpdate(
+      {
+        _id: task._id,
+        status: 'IN_PROGRESS',
+        workState: 'WAITING',
+        ...this.handlerIs(actor.id),
+      },
+      { $set: { workState: 'ACTIVE', waiting: null } },
+      { new: true },
+    );
+    if (!updated)
+      throw new ConflictException(
+        'Nhiệm vụ vừa được người khác cập nhật - tải lại trang.',
+      );
+    const days = task.waiting
+      ? Math.floor(
+          (Date.now() - new Date(task.waiting.since).getTime()) / 86_400_000,
+        )
+      : 0;
+    await this.log(
+      updated,
+      actor,
+      'RESUMED',
+      noteLines(
+        ['Đã chờ', task.waiting?.note],
+        ['Thời gian chờ', days ? `${days} ngày` : 'dưới 1 ngày'],
+      ),
+    );
+    return { message: 'Đã tiếp tục thực hiện.', data: { id } };
+  }
+
+  // ==================================================== gia hạn (C6)
+
+  /**
+   * Người xử lý chính hoặc chủ trì đề nghị gia hạn kèm lý do. Mỗi lúc chỉ một
+   * đề nghị chờ; Trưởng ban quyết (1 cấp), Phó ban phụ trách xem được.
+   */
+  async requestExtension(
+    jwt: JwtPayloadUser,
+    id: string,
+    dto: RequestExtensionDto,
+  ) {
+    const actor = await this.loadActor(jwt);
+    const task = await this.requireVisible(actor, id);
+    if (!this.capabilities(actor, task).requestExtension) {
+      throw new ForbiddenException(
+        'Chỉ người xử lý chính / chủ trì đề nghị gia hạn khi nhiệm vụ đang thực hiện và chưa có đề nghị chờ duyệt.',
+      );
+    }
+    if (task.dueDate && dto.dueDate <= task.dueDate) {
+      throw new BadRequestException(
+        `Hạn mới phải sau hạn hiện tại (${ymdLabel(task.dueDate)}).`,
+      );
+    }
+    this.assertDates(task.startDate, dto.dueDate);
+    const updated = await this.taskModel.findOneAndUpdate(
+      { _id: task._id, status: 'IN_PROGRESS', extensionRequest: null },
+      {
+        $set: {
+          extensionRequest: {
+            dueDate: dto.dueDate,
+            reason: dto.reason,
+            byId: actor.id,
+            at: new Date(),
+          },
+        },
+      },
+      { new: true },
+    );
+    if (!updated)
+      throw new ConflictException(
+        'Nhiệm vụ vừa được người khác xử lý - tải lại trang.',
+      );
+    await this.log(
+      updated,
+      actor,
+      'EXTENSION_REQUESTED',
+      noteLines(
+        ['Hạn hiện tại', ymdLabel(task.dueDate) || 'Chưa có'],
+        ['Hạn đề nghị', ymdLabel(dto.dueDate)],
+        ['Lý do', dto.reason],
+      ),
+    );
+    const heads = await this.headsOf(task.departmentId);
+    await this.notifications.notify(
+      heads.map((userId) => ({
+        userId,
+        kind: 'INCOMING' as const,
+        title: `Đề nghị gia hạn ${updated.code}`,
+        body: `${actor.name} đề nghị gia hạn đến ${ymdLabel(dto.dueDate)}.\nLý do: ${dto.reason}`,
+        href: `/tasks/${id}`,
+      })),
+      { skipUserId: actor.id },
+    );
+    return { message: 'Đã gửi đề nghị gia hạn tới Trưởng ban.', data: { id } };
+  }
+
+  /** Trưởng ban duyệt gia hạn - giữ hạn đề nghị hoặc đặt hạn khác. */
+  async approveExtension(
+    jwt: JwtPayloadUser,
+    id: string,
+    dto: ApproveExtensionDto,
+  ) {
+    const actor = await this.loadActor(jwt);
+    const task = await this.requireVisible(actor, id);
+    const request = task.extensionRequest;
+    if (!this.capabilities(actor, task).decideExtension || !request) {
+      throw new ForbiddenException('Bạn không duyệt được đề nghị gia hạn này.');
+    }
+    const dueDate = dto.dueDate ?? request.dueDate;
+    this.assertDates(task.startDate, dueDate);
+    const from = task.dueDate;
+    this.moveDueDate(task, dueDate);
+    const updated = await this.taskModel.findOneAndUpdate(
+      {
+        _id: task._id,
+        status: 'IN_PROGRESS',
+        'extensionRequest.at': request.at,
+      },
+      {
+        $set: {
+          dueDate: task.dueDate,
+          originalDueDate: task.originalDueDate,
+          extensionCount: task.extensionCount,
+          extensionRequest: null,
+        },
+      },
+      { new: true },
+    );
+    if (!updated)
+      throw new ConflictException(
+        'Đề nghị vừa được người khác xử lý - tải lại trang.',
+      );
+    await this.log(
+      updated,
+      actor,
+      'EXTENSION_APPROVED',
+      noteLines(
+        [
+          'Hạn đề nghị',
+          dueDate !== request.dueDate ? ymdLabel(request.dueDate) : '',
+        ],
+        ['Ý kiến', dto.note],
+      ),
+      [{ field: 'dueDate', from: ymdLabel(from), to: ymdLabel(dueDate) }],
+    );
+    await this.notifications.notify(
+      [request.byId, task.ownerId, this.handlerOf(task)].map((userId) => ({
+        userId,
+        kind: 'APPROVED' as const,
+        title: `Đồng ý gia hạn ${updated.code}`,
+        body: `${actor.name} đồng ý gia hạn đến ${ymdLabel(dueDate)}.`,
+        href: `/tasks/${id}`,
+      })),
+      { skipUserId: actor.id },
+    );
+    return {
+      message: `Đã gia hạn đến ${ymdLabel(dueDate)}.`,
+      data: { id },
+    };
+  }
+
+  async rejectExtension(
+    jwt: JwtPayloadUser,
+    id: string,
+    dto: RejectExtensionDto,
+  ) {
+    const actor = await this.loadActor(jwt);
+    const task = await this.requireVisible(actor, id);
+    const request = task.extensionRequest;
+    if (!this.capabilities(actor, task).decideExtension || !request) {
+      throw new ForbiddenException('Bạn không xử lý được đề nghị gia hạn này.');
+    }
+    const updated = await this.taskModel.findOneAndUpdate(
+      { _id: task._id, 'extensionRequest.at': request.at },
+      { $set: { extensionRequest: null } },
+      { new: true },
+    );
+    if (!updated)
+      throw new ConflictException(
+        'Đề nghị vừa được người khác xử lý - tải lại trang.',
+      );
+    await this.log(
+      updated,
+      actor,
+      'EXTENSION_REJECTED',
+      noteLines(
+        ['Hạn đề nghị', ymdLabel(request.dueDate)],
+        ['Giữ hạn', ymdLabel(task.dueDate)],
+        ['Lý do', dto.reason],
+      ),
+    );
+    await this.notifications.notify(
+      [request.byId, task.ownerId, this.handlerOf(task)].map((userId) => ({
+        userId,
+        kind: 'RETURNED' as const,
+        title: `Không đồng ý gia hạn ${updated.code}`,
+        body: `${actor.name}: ${dto.reason}`,
+        href: `/tasks/${id}`,
+      })),
+      { skipUserId: actor.id },
+    );
+    return { message: 'Đã từ chối đề nghị gia hạn.', data: { id } };
+  }
+
+  /**
+   * Đổi hạn hiện hành: giữ hạn gốc (lần đầu đổi trên dữ liệu cũ thì chụp hạn
+   * cũ làm hạn gốc), lùi hạn thì đếm một lần gia hạn.
+   */
+  private moveDueDate(task: TaskDocument, dueDate: string) {
+    if (!task.originalDueDate && task.dueDate)
+      task.originalDueDate = task.dueDate;
+    if (task.dueDate && dueDate > task.dueDate) {
+      task.extensionCount = (task.extensionCount ?? 0) + 1;
+    }
+    task.dueDate = dueDate;
+  }
+
+  private async headsOf(departmentId: Types.ObjectId) {
+    const heads = await this.userModel
+      .find({
+        departmentId,
+        isActive: true,
+        'roleAssignments.roleCode': RoleCode.HEAD,
+      })
+      .select('_id')
+      .lean();
+    return heads.map((h) => h._id);
   }
 
   /**
@@ -1116,6 +1771,10 @@ export class TasksService {
             since: now,
           },
           proposal: null,
+          // Đã báo xong thì đề nghị gia hạn đang chờ không còn ý nghĩa.
+          extensionRequest: null,
+          workState: null,
+          waiting: null,
         },
       },
       { new: true },
@@ -1477,6 +2136,7 @@ export class TasksService {
         (self && mineCreated && untouched));
 
     const running = task.status === 'IN_PROGRESS';
+    const hasParts = (task.parts?.length ?? 0) > 0;
     const owner = sameId(task.ownerId, actor.id);
     const collaborator = task.collaboratorIds.some((c) => sameId(c, actor.id));
     const partDone = (task.collaboratorDone ?? []).some((d) =>
@@ -1485,7 +2145,8 @@ export class TasksService {
     return {
       edit: editable,
       // Chỉ người xử lý chính ở luồng hiện tại cập nhật tiến độ / báo xong.
-      progress: running && isHandler,
+      // Có công việc thành phần thì tiến độ chung tự tính, không nhập tay.
+      progress: running && isHandler && !hasParts,
       report: running && isHandler,
       // Chủ trì là Phó ban chuyển tiếp cho trợ lý mình phụ trách.
       // Đang chuyển cho trợ lý thì phải thu hồi trước rồi mới chuyển người khác.
@@ -1507,10 +2168,38 @@ export class TasksService {
       review,
       returnTargets,
       cancel,
+      // B3: người xử lý chính, chủ trì, người giao, Trưởng ban sửa danh sách
+      // phần việc; người xử lý chính cập nhật tiến độ từng phần; người giao /
+      // Trưởng ban xác nhận (không tự xác nhận phần mình làm).
+      editParts:
+        running &&
+        (isHandler ||
+          owner ||
+          sameId(task.assignerId, actor.id) ||
+          actor.isHead),
+      partProgress: running && isHandler && hasParts,
+      confirmPart:
+        running &&
+        hasParts &&
+        !isHandler &&
+        (sameId(task.assignerId, actor.id) || actor.isHead),
+      // B4: chờ phối hợp / tiếp tục - người xử lý chính.
+      wait: running && isHandler && task.workState !== 'WAITING',
+      resume: running && isHandler && task.workState === 'WAITING',
+      // C6: người xử lý chính / chủ trì đề nghị; Trưởng ban quyết, không tự
+      // duyệt đề nghị của mình.
+      requestExtension:
+        running && (isHandler || owner) && !task.extensionRequest,
+      decideExtension:
+        running &&
+        actor.isHead &&
+        Boolean(task.extensionRequest) &&
+        !sameId(task.extensionRequest?.byId, actor.id),
     };
   }
 
-  private async loadActor(jwt: JwtPayloadUser): Promise<Actor> {
+  /** Dùng chung cho phân hệ Kế hoạch. */
+  async loadActor(jwt: JwtPayloadUser): Promise<Actor> {
     const user = await this.userModel
       .findById(jwt.uid)
       .select(
@@ -1563,7 +2252,7 @@ export class TasksService {
    * trợ lý mình phụ trách, việc mình giao, bản đang chờ mình duyệt; trợ lý -
    * việc mình chủ trì / phối hợp / lập. Nháp chỉ người lập thấy.
    */
-  private visibility(actor: Actor): Record<string, unknown> {
+  visibility(actor: Actor): Record<string, unknown> {
     const notOthersDraft = {
       $or: [{ status: { $ne: 'DRAFT' } }, { createdById: actor.id }],
     };
@@ -1717,6 +2406,17 @@ export class TasksService {
     return unique.map((id) => new Types.ObjectId(id));
   }
 
+  /** Lĩnh vực / sản phẩm (B1). Lĩnh vực đang gắn mà đã ngừng dùng thì giữ. */
+  private async applyFieldOutput(
+    task: TaskDocument,
+    dto: { fieldId?: string | null; output?: string },
+  ) {
+    if (dto.output !== undefined) task.output = dto.output;
+    if (dto.fieldId !== undefined && !sameId(dto.fieldId, task.fieldId)) {
+      task.fieldId = await this.fields.assertUsable(dto.fieldId);
+    }
+  }
+
   private assertDates(start?: string | null, due?: string | null) {
     if (start && due && start > due) {
       throw new BadRequestException(
@@ -1818,6 +2518,8 @@ export class TasksService {
     return {
       content: task.content,
       basis: task.basis,
+      field: await this.fields.nameOf(task.fieldId),
+      output: task.output ?? '',
       type: task.type ? LABELS.type[task.type] : '',
       priority: task.priority ? LABELS.priority[task.priority] : '',
       owner: name.get(String(task.ownerId)) ?? '',

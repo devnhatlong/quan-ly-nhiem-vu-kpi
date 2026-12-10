@@ -3,10 +3,12 @@ import {
   PRIORITY_LABELS,
   STATUS_LABELS,
   TYPE_LABELS,
+  WORK_STATE_LABELS,
   type Task,
   type TaskPriority,
   type TaskStatus,
   type TaskType,
+  type WorkState,
 } from "@/features/tasks/api";
 import { serverYmd } from "@/lib/server-time";
 import { cn } from "@/lib/utils";
@@ -22,10 +24,29 @@ const STATUS_TONE: Record<TaskStatus, string> = {
   CANCELLED: "border-slate-300 bg-slate-100 text-slate-500 line-through dark:border-slate-700 dark:bg-slate-900 dark:text-slate-400",
 };
 
-export function StatusBadge({ status }: { status: TaskStatus }) {
+const WORK_STATE_TONE: Record<Exclude<WorkState, "ACTIVE">, string> = {
+  NOT_STARTED: "border-slate-300 bg-white text-slate-700 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-300",
+  WAITING: "border-orange-300 bg-orange-50 text-orange-800 dark:border-orange-800 dark:bg-orange-950/40 dark:text-orange-300",
+};
+
+/**
+ * Trạng thái; đang thực hiện thì hiện tình trạng con (chưa thực hiện / chờ
+ * phối hợp) thay cho chữ "Đang thực hiện".
+ */
+export function StatusBadge({
+  status,
+  workState,
+}: {
+  status: TaskStatus;
+  workState?: WorkState | null;
+}) {
+  const sub = status === "IN_PROGRESS" && workState && workState !== "ACTIVE" ? workState : null;
   return (
-    <Badge variant="outline" className={cn("font-medium", STATUS_TONE[status])}>
-      {STATUS_LABELS[status]}
+    <Badge
+      variant="outline"
+      className={cn("font-medium", sub ? WORK_STATE_TONE[sub] : STATUS_TONE[status])}
+    >
+      {sub ? WORK_STATE_LABELS[sub] : STATUS_LABELS[status]}
     </Badge>
   );
 }
@@ -59,8 +80,9 @@ export function PriorityText({ priority }: { priority: TaskPriority | null }) {
   );
 }
 
-/** Quá hạn: đang mở mà đã qua hạn (theo ngày giờ server). */
+/** Quá hạn: đang mở mà đã qua hạn - lấy cờ server tính, thiếu thì tự tính. */
 export function isOverdue(task: Task): boolean {
+  if (typeof task.overdue === "boolean") return task.overdue;
   if (!task.dueDate) return false;
   if (!["IN_PROGRESS", "PENDING_CONFIRMATION"].includes(task.status)) return false;
   return task.dueDate < serverYmd();

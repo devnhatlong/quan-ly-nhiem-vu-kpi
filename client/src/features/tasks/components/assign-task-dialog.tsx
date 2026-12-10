@@ -26,6 +26,7 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import { Textarea } from "@/components/ui/textarea";
+import { FieldSelect } from "@/features/fields/components/field-select";
 import { AttachmentsField } from "@/features/tasks/components/attachments-field";
 import {
   PRIORITY_LABELS,
@@ -47,6 +48,15 @@ type Props = {
   onOpenChange: (open: boolean) => void;
   /** Có = sửa nhiệm vụ này; không = giao mới. */
   edit?: Task | null;
+  /** Giao mới: điền sẵn (VD giao từ một nội dung kế hoạch). */
+  preset?: {
+    content?: string;
+    basis?: string;
+    ownerId?: string;
+    dueDate?: string;
+    fieldId?: string;
+    output?: string;
+  };
   onSaved: (id: string) => void;
 };
 
@@ -61,21 +71,23 @@ export function AssignTaskDialog(props: Props) {
   );
 }
 
-function AssignForm({ onOpenChange, edit, onSaved }: Props) {
+function AssignForm({ onOpenChange, edit, preset, onSaved }: Props) {
   const { data: people = [] } = useSWR(taskKeys.people("assign"), () =>
     fetchPickPeople("assign"),
   );
 
-  const [content, setContent] = useState(edit?.content ?? "");
-  const [basis, setBasis] = useState(edit?.basis ?? "");
+  const [content, setContent] = useState(edit?.content ?? preset?.content ?? "");
+  const [basis, setBasis] = useState(edit?.basis ?? preset?.basis ?? "");
+  const [fieldId, setFieldId] = useState(edit?.fieldId ?? preset?.fieldId ?? "");
+  const [output, setOutput] = useState(edit?.output ?? preset?.output ?? "");
   const [type, setType] = useState<TaskType>(edit?.type ?? "REGULAR");
   const [priority, setPriority] = useState<TaskPriority>(edit?.priority ?? "NORMAL");
-  const [ownerId, setOwnerId] = useState(edit?.ownerId._id ?? "");
+  const [ownerId, setOwnerId] = useState(edit?.ownerId._id ?? preset?.ownerId ?? "");
   const [collaboratorIds, setCollaboratorIds] = useState<string[]>(
     edit?.collaboratorIds.map((p) => p._id) ?? [],
   );
   const [startDate, setStartDate] = useState(edit?.startDate ?? "");
-  const [dueDate, setDueDate] = useState(edit?.dueDate ?? "");
+  const [dueDate, setDueDate] = useState(edit?.dueDate ?? preset?.dueDate ?? "");
   const [attachments, setAttachments] = useState<TaskAttachment[]>(edit?.attachments ?? []);
   const [saving, setSaving] = useState(false);
 
@@ -97,6 +109,8 @@ function AssignForm({ onOpenChange, edit, onSaved }: Props) {
     const payload = {
       content: content.trim(),
       basis: basis.trim(),
+      fieldId: fieldId || null,
+      output: output.trim(),
       type,
       priority,
       ownerId,
@@ -153,6 +167,22 @@ function AssignForm({ onOpenChange, edit, onSaved }: Props) {
             onChange={(e) => setBasis(e.target.value)}
             placeholder="Kế hoạch, công văn, ý kiến chỉ huy..."
           />
+        </div>
+
+        <div className="grid gap-4 sm:grid-cols-2">
+          <div className="space-y-2">
+            <Label>Lĩnh vực</Label>
+            <FieldSelect value={fieldId} onChange={setFieldId} />
+          </div>
+          <div className="space-y-2">
+            <Label htmlFor="task-output">Sản phẩm đầu ra</Label>
+            <Input
+              id="task-output"
+              value={output}
+              onChange={(e) => setOutput(e.target.value)}
+              placeholder="VD: Báo cáo, kế hoạch, biên bản..."
+            />
+          </div>
         </div>
 
         <div className="grid gap-4 sm:grid-cols-2">

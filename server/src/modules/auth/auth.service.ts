@@ -11,8 +11,6 @@ import { InjectModel } from '@nestjs/mongoose';
 import { createHash, randomBytes } from 'crypto';
 import { Model, Types } from 'mongoose';
 
-import { Permission } from '@/common/enums/permission.enum';
-import { RoleCode } from '@/common/enums/role-code.enum';
 import { UsersService } from '../users/users.service';
 import { RolesService } from '../roles/roles.service';
 import { UserDocument } from '../users/schemas/user.schema';
@@ -84,8 +82,7 @@ export class AuthsService {
 
   /**
    * Quyền thực tế của user, để client ẩn/hiện menu cho khớp với những gì
-   * PermissionsGuard sẽ cho qua. Super admin được guard bỏ qua vòng kiểm tra
-   * nên ở đây cũng trả về đủ, tránh menu ẩn mất thứ họ vẫn gọi được.
+   * PermissionsGuard sẽ cho qua - cùng một hàm tính.
    */
   private async resolvePermissions(
     roleAssignments?: Array<{ roleCode: string }>,
@@ -94,10 +91,7 @@ export class AuthsService {
       .map((item) => item?.roleCode)
       .filter((code): code is string => Boolean(code));
 
-    if (roleCodes.includes(RoleCode.SUPER_ADMIN)) {
-      return Object.values(Permission);
-    }
-    return this.rolesService.getPermissionsByCodes(roleCodes);
+    return this.rolesService.getEffectivePermissions(roleCodes);
   }
 
   async updateProfile(userId: string, dto: UpdateProfileDto) {

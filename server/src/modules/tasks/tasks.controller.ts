@@ -5,6 +5,7 @@ import {
   Param,
   Patch,
   Post,
+  Put,
   Query,
   UseGuards,
 } from '@nestjs/common';
@@ -16,15 +17,21 @@ import { PermissionsGuard } from '@/common/guards/permissions.guard';
 import type { JwtPayloadUser } from '@/common/interfaces/jwt-payload-user.interface';
 import { JwtGuard } from '../auth/guards/jwt.guard';
 import {
+  ApproveExtensionDto,
   ApproveTaskDto,
   CancelTaskDto,
   CommentTaskDto,
   CreateAssignedTaskDto,
   ForwardTaskDto,
   PartDoneDto,
+  PartProgressDto,
   ProgressTaskDto,
+  RejectExtensionDto,
   ReportDoneDto,
+  RequestExtensionDto,
   ReturnTaskDto,
+  SaveTaskPartsDto,
+  WaitingDto,
   SelfReportDto,
   TaskListQueryDto,
   UpdateAssignedTaskDto,
@@ -238,6 +245,106 @@ export class TasksController {
   @Post(':id/part-undone')
   partUndone(@CurrentUser() user: JwtPayloadUser, @Param('id') id: string) {
     return this.tasks.markPart(user, id, false, null);
+  }
+
+  @ApiOperation({
+    summary: 'Lưu danh sách công việc thành phần (tổng trọng số 100%)',
+  })
+  @Permissions(Permission.TASK_VIEW)
+  @Put(':id/parts')
+  saveParts(
+    @CurrentUser() user: JwtPayloadUser,
+    @Param('id') id: string,
+    @Body() dto: SaveTaskPartsDto,
+  ) {
+    return this.tasks.saveParts(user, id, dto);
+  }
+
+  @ApiOperation({ summary: 'Người xử lý chính cập nhật tiến độ một phần' })
+  @Permissions(Permission.TASK_VIEW)
+  @Post(':id/parts/:partId/progress')
+  partProgress(
+    @CurrentUser() user: JwtPayloadUser,
+    @Param('id') id: string,
+    @Param('partId') partId: string,
+    @Body() dto: PartProgressDto,
+  ) {
+    return this.tasks.updatePartProgress(user, id, partId, dto);
+  }
+
+  @ApiOperation({ summary: 'Người giao / Trưởng ban xác nhận một phần xong' })
+  @Permissions(Permission.TASK_VIEW)
+  @Post(':id/parts/:partId/confirm')
+  confirmPart(
+    @CurrentUser() user: JwtPayloadUser,
+    @Param('id') id: string,
+    @Param('partId') partId: string,
+  ) {
+    return this.tasks.confirmPart(user, id, partId, true);
+  }
+
+  @ApiOperation({ summary: 'Bỏ xác nhận một phần' })
+  @Permissions(Permission.TASK_VIEW)
+  @Post(':id/parts/:partId/unconfirm')
+  unconfirmPart(
+    @CurrentUser() user: JwtPayloadUser,
+    @Param('id') id: string,
+    @Param('partId') partId: string,
+  ) {
+    return this.tasks.confirmPart(user, id, partId, false);
+  }
+
+  @ApiOperation({ summary: 'Người xử lý chính báo đang chờ phối hợp' })
+  @Permissions(Permission.TASK_VIEW)
+  @Post(':id/waiting')
+  setWaiting(
+    @CurrentUser() user: JwtPayloadUser,
+    @Param('id') id: string,
+    @Body() dto: WaitingDto,
+  ) {
+    return this.tasks.setWaiting(user, id, dto);
+  }
+
+  @ApiOperation({ summary: 'Hết chờ phối hợp, tiếp tục thực hiện' })
+  @Permissions(Permission.TASK_VIEW)
+  @Post(':id/resume')
+  resume(@CurrentUser() user: JwtPayloadUser, @Param('id') id: string) {
+    return this.tasks.resumeWork(user, id);
+  }
+
+  @ApiOperation({
+    summary: 'Người xử lý chính / chủ trì đề nghị gia hạn (C6)',
+  })
+  @Permissions(Permission.TASK_VIEW)
+  @Post(':id/extension')
+  requestExtension(
+    @CurrentUser() user: JwtPayloadUser,
+    @Param('id') id: string,
+    @Body() dto: RequestExtensionDto,
+  ) {
+    return this.tasks.requestExtension(user, id, dto);
+  }
+
+  @ApiOperation({ summary: 'Trưởng ban duyệt gia hạn' })
+  @Permissions(Permission.TASK_REVIEW)
+  @Post(':id/extension/approve')
+  approveExtension(
+    @CurrentUser() user: JwtPayloadUser,
+    @Param('id') id: string,
+    @Body() dto: ApproveExtensionDto,
+  ) {
+    return this.tasks.approveExtension(user, id, dto);
+  }
+
+  @ApiOperation({ summary: 'Trưởng ban không đồng ý gia hạn' })
+  @Permissions(Permission.TASK_REVIEW)
+  @Post(':id/extension/reject')
+  rejectExtension(
+    @CurrentUser() user: JwtPayloadUser,
+    @Param('id') id: string,
+    @Body() dto: RejectExtensionDto,
+  ) {
+    return this.tasks.rejectExtension(user, id, dto);
   }
 
   @ApiOperation({ summary: 'Huỷ kèm lý do (không bao giờ xoá)' })

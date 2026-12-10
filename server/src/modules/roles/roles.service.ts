@@ -10,7 +10,11 @@ import { InjectModel } from '@nestjs/mongoose';
 import { Model, Types } from 'mongoose';
 
 import { Role, RoleDocument } from './schemas/role.schema';
-import { Permission } from '@/common/enums/permission.enum';
+import {
+  ADMIN_PERMISSIONS,
+  Permission,
+  isBusinessPermission,
+} from '@/common/enums/permission.enum';
 import { RETIRED_ROLE_CODES, RoleCode } from '@/common/enums/role-code.enum';
 import { Helper } from '@/ultis/helpers';
 import { CreateRoleDto } from './dto/create-role.dto';
@@ -54,6 +58,10 @@ const SYSTEM_ROLES: Array<{
       Permission.TASK_VIEW,
       Permission.TASK_ASSIGN,
       Permission.TASK_REVIEW,
+      Permission.PLAN_VIEW,
+      Permission.PLAN_MANAGE,
+      Permission.DOSSIER_VIEW,
+      Permission.DOSSIER_MANAGE,
     ],
   },
   {
@@ -65,13 +73,22 @@ const SYSTEM_ROLES: Array<{
       Permission.TASK_ASSIGN,
       Permission.TASK_SELF_REPORT,
       Permission.TASK_REVIEW,
+      Permission.PLAN_VIEW,
+      Permission.PLAN_MANAGE,
+      Permission.DOSSIER_VIEW,
+      Permission.DOSSIER_MANAGE,
     ],
   },
   {
     code: RoleCode.ASSISTANT,
     name: 'Trợ lý',
     sortOrder: 40,
-    permissions: [Permission.TASK_VIEW, Permission.TASK_SELF_REPORT],
+    permissions: [
+      Permission.TASK_VIEW,
+      Permission.TASK_SELF_REPORT,
+      Permission.PLAN_VIEW,
+      Permission.DOSSIER_VIEW,
+    ],
   },
 ];
 
@@ -94,6 +111,16 @@ const GRANTED_PERMISSIONS: Array<{ code: Permission; roles: RoleCode[] }> = [
     roles: [RoleCode.DEPUTY, RoleCode.ASSISTANT],
   },
   { code: Permission.TASK_REVIEW, roles: [RoleCode.HEAD, RoleCode.DEPUTY] },
+  {
+    code: Permission.PLAN_VIEW,
+    roles: [RoleCode.HEAD, RoleCode.DEPUTY, RoleCode.ASSISTANT],
+  },
+  { code: Permission.PLAN_MANAGE, roles: [RoleCode.HEAD, RoleCode.DEPUTY] },
+  {
+    code: Permission.DOSSIER_VIEW,
+    roles: [RoleCode.HEAD, RoleCode.DEPUTY, RoleCode.ASSISTANT],
+  },
+  { code: Permission.DOSSIER_MANAGE, roles: [RoleCode.HEAD, RoleCode.DEPUTY] },
 ];
 
 /**
@@ -308,6 +335,25 @@ export class RolesService implements OnModuleInit {
     }
 
     return [...set];
+  }
+
+  /**
+   * Quyền thực tế của một tài khoản - dùng chung cho PermissionsGuard và danh
+   * sách quyền trả về client, để menu luôn khớp với những gì server cho qua.
+   *
+   * Quản trị hệ thống có mọi quyền quản trị, nhưng quyền nghiệp vụ chỉ lấy từ
+   * các vai trò nghiệp vụ người đó giữ thêm (Trưởng ban kiêm quản trị).
+   */
+  async getEffectivePermissions(codes: string[]): Promise<string[]> {
+    const admin: string = RoleCode.SUPER_ADMIN;
+    const normalized = codes.map((c) => c.trim().toUpperCase());
+    if (!normalized.includes(admin)) {
+      return this.getPermissionsByCodes(normalized);
+    }
+    const business = (
+      await this.getPermissionsByCodes(normalized.filter((c) => c !== admin))
+    ).filter(isBusinessPermission);
+    return [...new Set([...ADMIN_PERMISSIONS, ...business])];
   }
 
   /** Mã các vai trò đang hoạt động có một quyền cụ thể. */

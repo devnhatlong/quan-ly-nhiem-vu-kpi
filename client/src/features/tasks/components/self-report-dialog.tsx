@@ -19,6 +19,7 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group";
 import { Textarea } from "@/components/ui/textarea";
+import { FieldSelect } from "@/features/fields/components/field-select";
 import { AttachmentsField } from "@/features/tasks/components/attachments-field";
 import {
   createSelfReport,
@@ -56,6 +57,8 @@ function SelfReportForm({ onOpenChange, edit, onSaved }: Props) {
 
   const [content, setContent] = useState(edit?.content ?? "");
   const [basis, setBasis] = useState(edit?.basis ?? "");
+  const [fieldId, setFieldId] = useState(edit?.fieldId ?? "");
+  const [output, setOutput] = useState(edit?.output ?? "");
   const [done, setDone] = useState(edit?.reportedDone ?? false);
   const [result, setResult] = useState(edit?.result ?? "");
   const [collaboratorIds, setCollaboratorIds] = useState<string[]>(
@@ -86,6 +89,8 @@ function SelfReportForm({ onOpenChange, edit, onSaved }: Props) {
     const payload = {
       content: content.trim(),
       basis: basis.trim(),
+      fieldId: fieldId || null,
+      output: output.trim(),
       reportedDone: done,
       result: result.trim(),
       collaboratorIds,
@@ -152,6 +157,22 @@ function SelfReportForm({ onOpenChange, edit, onSaved }: Props) {
             onChange={(e) => setBasis(e.target.value)}
             placeholder="Kế hoạch, công văn, ý kiến chỉ huy..."
           />
+        </div>
+
+        <div className="grid gap-4 sm:grid-cols-2">
+          <div className="space-y-2">
+            <Label>Lĩnh vực</Label>
+            <FieldSelect value={fieldId} onChange={setFieldId} />
+          </div>
+          <div className="space-y-2">
+            <Label htmlFor="sr-output">Sản phẩm đầu ra</Label>
+            <Input
+              id="sr-output"
+              value={output}
+              onChange={(e) => setOutput(e.target.value)}
+              placeholder="VD: Báo cáo, kế hoạch, biên bản..."
+            />
+          </div>
         </div>
 
         <div className="space-y-2">

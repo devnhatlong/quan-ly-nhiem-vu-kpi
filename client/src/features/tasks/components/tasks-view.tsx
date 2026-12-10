@@ -1,10 +1,12 @@
 "use client";
 
-import { useState } from "react";
+import { useState, type ReactNode } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
-import { ClipboardList, FilePlus2, Plus, Search } from "lucide-react";
+import { ClipboardList, FilePlus2, Plus, Search, X } from "lucide-react";
 import useSWR, { useSWRConfig } from "swr";
 
+import { DateFilterButton } from "@/components/common/date-range-filter";
+import { SearchableSelect } from "@/components/common/searchable-select";
 import { SegmentedTabs } from "@/components/common/segmented-tabs";
 import { TablePagination } from "@/components/common/table-pagination";
 import { CountBadge } from "@/components/common/count-badge";
@@ -32,17 +34,27 @@ import { PERM } from "@/constants/permissions";
 import { useAuth } from "@/features/auth/auth-provider";
 import { userHasAnyPermission, userHasAnyRole } from "@/features/auth/types";
 import {
+  PRIORITY_LABELS,
   STATUS_LABELS,
+  TYPE_LABELS,
+  WORK_STATE_LABELS,
+  type WorkState,
+  fetchPickPeople,
   fetchTaskCounts,
   fetchTasks,
   handlerOf,
   isForwarded,
   personName,
+  personTag,
   reviewStepText,
   taskKeys,
+  type TaskListFilters,
+  type TaskPriority,
   type TaskStatus,
+  type TaskType,
   type TaskView,
 } from "@/features/tasks/api";
+import { FieldSelect } from "@/features/fields/components/field-select";
 import { AssignTaskDialog } from "@/features/tasks/components/assign-task-dialog";
 import { SelfReportDialog } from "@/features/tasks/components/self-report-dialog";
 import {
@@ -58,7 +70,45 @@ import { formatYmd } from "@/lib/server-time";
 import { cn } from "@/lib/utils";
 
 const ALL_STATUSES = "__all__";
+const ALL = "__all__";
 const VIEWS: TaskView[] = ["mine", "assigned", "review", "all"];
+const NO_FILTERS: TaskListFilters = {
+  type: "",
+  fieldId: "",
+  priority: "",
+  personId: "",
+  dueFrom: "",
+  dueTo: "",
+  overdue: false,
+  extensionPending: false,
+};
+
+/** Nút bật / tắt một điều kiện lọc - bật thì tô màu nhấn. */
+function ToggleChip({
+  active,
+  onClick,
+  children,
+}: {
+  active: boolean;
+  onClick: () => void;
+  children: ReactNode;
+}) {
+  return (
+    <Button
+      variant="outline"
+      size="sm"
+      aria-pressed={active}
+      onClick={onClick}
+      className={cn(
+        "h-8 bg-background font-normal",
+        active &&
+          "border-primary bg-primary/10 font-medium text-primary hover:bg-primary/15 hover:text-primary",
+      )}
+    >
+      {children}
+    </Button>
+  );
+}
 
 export function TasksView() {
   const router = useRouter();
@@ -86,10 +136,24 @@ export function TasksView() {
       ? requested
       : "mine";
   const [status, setStatus] = useState<TaskStatus | "">("");
+  // Trạng thái con của "Đang thực hiện" (B4) - chọn chung trong ô trạng thái.
+  const [workState, setWorkState] = useState<WorkState | "">("");
+  const [filters, setFilters] = useState<TaskListFilters>(NO_FILTERS);
   const { page, setPage, limit, setLimit, query, setQuery, debouncedQuery } =
     useListPagination(20);
+  const setFilter = (patch: Partial<TaskListFilters>) => {
+    setFilters((f) => ({ ...f, ...patch }));
+    setPage(1);
+  };
+  const filtered = Object.entries(filters).some(([, v]) => Boolean(v));
 
-  const params = { view, status, q: debouncedQuery, page, limit };
+  // Lọc theo người: chỉ Trưởng ban / Phó ban (danh sách người mình giao được).
+  const { data: people } = useSWR(
+    canAssign ? taskKeys.people("assign") : null,
+    () => fetchPickPeople("assign"),
+  );
+
+  const params = { view, status, workState, ...filters, q: debouncedQuery, page, limit };
   const { data, error, isLoading } = useSWR(taskKeys.list(params), () => fetchTasks(params), {
     keepPreviousData: true,
   });
@@ -166,25 +230,133 @@ export function TasksView() {
             />
           </div>
           <Select
-            value={status || ALL_STATUSES}
+            value={workState ? `IN_PROGRESS:${workState}` : status || ALL_STATUSES}
             onValueChange={(v) => {
-              setStatus(v === ALL_STATUSES ? "" : (v as TaskStatus));
+              const [s, ws] = v.split(":");
+              setStatus(s === ALL_STATUSES ? "" : (s as TaskStatus));
+              setWorkState((ws as WorkState | undefined) ?? "");
               setPage(1);
             }}
           >
-            <SelectTrigger className="w-44 bg-background">
+            <SelectTrigger className="w-48 bg-background">
               <SelectValue />
             </SelectTrigger>
             <SelectContent>
               <SelectItem value={ALL_STATUSES}>Mọi trạng thái</SelectItem>
-              {(Object.keys(STATUS_LABELS) as TaskStatus[]).map((s) => (
+              {(Object.keys(STATUS_LABELS) as TaskStatus[]).flatMap((s) => [
                 <SelectItem key={s} value={s}>
                   {STATUS_LABELS[s]}
-                </SelectItem>
-              ))}
+                </SelectItem>,
+                ...(s === "IN_PROGRESS"
+                  ? (["NOT_STARTED", "ACTIVE", "WAITING"] as WorkState[]).map((ws) => (
+                      <SelectItem key={ws} value={`IN_PROGRESS:${ws}`} className="pl-6">
+                        {WORK_STATE_LABELS[ws]}
+                      </SelectItem>
+                    ))
+                  : []),
+              ])}
             </SelectContent>
           </Select>
         </div>
+      </div>
+
+      <div className="flex flex-wrap items-center gap-2">
+        <Select
+          value={filters.type || ALL}
+          onValueChange={(v) => setFilter({ type: v === ALL ? "" : (v as TaskType) })}
+        >
+          <SelectTrigger className="h-8 w-36 bg-background text-sm">
+            <SelectValue />
+          </SelectTrigger>
+          <SelectContent>
+            <SelectItem value={ALL}>Mọi loại</SelectItem>
+            {(Object.keys(TYPE_LABELS) as TaskType[]).map((t) => (
+              <SelectItem key={t} value={t}>
+                {TYPE_LABELS[t]}
+              </SelectItem>
+            ))}
+          </SelectContent>
+        </Select>
+        <FieldSelect
+          value={filters.fieldId ?? ""}
+          onChange={(v) => setFilter({ fieldId: v })}
+          emptyLabel="Mọi lĩnh vực"
+          triggerClassName="h-8 w-48 bg-background text-sm"
+        />
+        <Select
+          value={filters.priority || ALL}
+          onValueChange={(v) => setFilter({ priority: v === ALL ? "" : (v as TaskPriority) })}
+        >
+          <SelectTrigger className="h-8 w-40 bg-background text-sm">
+            <SelectValue />
+          </SelectTrigger>
+          <SelectContent>
+            <SelectItem value={ALL}>Mọi mức ưu tiên</SelectItem>
+            {(Object.keys(PRIORITY_LABELS) as TaskPriority[]).map((p) => (
+              <SelectItem key={p} value={p}>
+                {PRIORITY_LABELS[p]}
+              </SelectItem>
+            ))}
+          </SelectContent>
+        </Select>
+        {canAssign ? (
+          <SearchableSelect
+            value={filters.personId ?? ""}
+            onValueChange={(v) => setFilter({ personId: v })}
+            options={[
+              { value: "", label: "Mọi người" },
+              ...(people ?? []).map((p) => ({
+                value: p.id,
+                label: p.name,
+                keywords: p.username,
+                tag: personTag(p),
+              })),
+            ]}
+            placeholder="Mọi người"
+            searchPlaceholder="Tìm người..."
+            triggerClassName="h-8 w-56 bg-background text-sm"
+            aria-label="Lọc theo người chủ trì / xử lý / phối hợp"
+          />
+        ) : null}
+        <span className="ml-1 text-sm text-muted-foreground">Hạn</span>
+        <DateFilterButton
+          label="Từ ngày"
+          value={filters.dueFrom ?? ""}
+          onChange={(v) => setFilter({ dueFrom: v })}
+          className="h-8 px-3 text-sm"
+        />
+        <DateFilterButton
+          label="Đến ngày"
+          value={filters.dueTo ?? ""}
+          onChange={(v) => setFilter({ dueTo: v })}
+          className="h-8 px-3 text-sm"
+        />
+        <ToggleChip
+          active={Boolean(filters.overdue)}
+          onClick={() => setFilter({ overdue: !filters.overdue })}
+        >
+          Quá hạn
+        </ToggleChip>
+        <ToggleChip
+          active={Boolean(filters.extensionPending)}
+          onClick={() => setFilter({ extensionPending: !filters.extensionPending })}
+        >
+          Chờ duyệt gia hạn
+        </ToggleChip>
+        {filtered ? (
+          <Button
+            variant="ghost"
+            size="sm"
+            className="h-8"
+            onClick={() => {
+              setFilters(NO_FILTERS);
+              setPage(1);
+            }}
+          >
+            <X className="size-4" />
+            Bỏ lọc
+          </Button>
+        ) : null}
       </div>
 
       <Card className="py-0">
@@ -284,8 +456,13 @@ export function TasksView() {
                       </TableCell>
                       <TableCell className="pr-4 align-top">
                         <div className="flex flex-wrap items-center gap-1">
-                          <StatusBadge status={task.status} />
+                          <StatusBadge status={task.status} workState={task.workState} />
                           {isOverdue(task) ? <OverdueTag /> : null}
+                          {task.extensionRequest ? (
+                            <span className="rounded-sm border border-amber-300 bg-amber-50 px-1 text-[10px] font-semibold uppercase leading-4 text-amber-800 dark:border-amber-800 dark:bg-amber-950/40 dark:text-amber-300">
+                              Chờ gia hạn
+                            </span>
+                          ) : null}
                         </div>
                         {task.review ? (
                           <div className="mt-1 text-[11px] text-muted-foreground">{reviewStepText(task)}</div>

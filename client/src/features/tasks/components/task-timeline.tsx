@@ -36,6 +36,14 @@ const DOT: Record<TaskHistoryEntry["action"], string> = {
   COMMENT: "bg-primary",
   PART_DONE: "bg-emerald-500",
   PART_UNDONE: "bg-slate-400",
+  EXTENSION_REQUESTED: "bg-amber-400",
+  EXTENSION_APPROVED: "bg-emerald-500",
+  EXTENSION_REJECTED: "bg-rose-400",
+  WAITING: "bg-orange-400",
+  RESUMED: "bg-sky-500",
+  PARTS_UPDATED: "bg-violet-400",
+  PART_CONFIRMED: "bg-emerald-500",
+  PART_UNCONFIRMED: "bg-slate-400",
 };
 
 function when(value: string) {

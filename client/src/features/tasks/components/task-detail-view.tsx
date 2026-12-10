@@ -1,15 +1,16 @@
 "use client";
 
 import { useEffect, useRef, useState, type ReactNode } from "react";
-import Link from "next/link";
 import {
-  ArrowLeft,
   Ban,
+  CalendarClock,
   CheckCheck,
   CheckCircle2,
   Flag,
   Forward,
+  Hourglass,
   Pencil,
+  Play,
   Send,
   TrendingUp,
   Undo2,
@@ -18,16 +19,27 @@ import {
 import useSWR, { useSWRConfig } from "swr";
 import { toast } from "sonner";
 
+import { BackLink as CommonBackLink } from "@/components/common/back-link";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Skeleton } from "@/components/ui/skeleton";
 import {
   fetchTask,
   markPartUndone,
+  personName,
+  resumeTask,
   submitTask,
   taskKeys,
 } from "@/features/tasks/api";
+import { TaskPartsCard } from "@/features/tasks/components/task-parts-card";
+import { TaskPlanLinks } from "@/features/plans/components/task-plan-links";
+import { TaskDossierLinks } from "@/features/dossiers/components/task-dossier-links";
+import { WaitingDialog } from "@/features/tasks/components/waiting-dialog";
 import { AssignTaskDialog } from "@/features/tasks/components/assign-task-dialog";
+import {
+  DecideExtensionDialog,
+  RequestExtensionDialog,
+} from "@/features/tasks/components/extension-dialogs";
 import { AttachmentList } from "@/features/tasks/components/attachments-field";
 import {
   ApproveDialog,
@@ -51,7 +63,7 @@ import {
   isOverdue,
 } from "@/features/tasks/components/task-badges";
 import { getApiErrorMessage } from "@/lib/api-client";
-import { serverDayjs } from "@/lib/server-time";
+import { formatYmd, serverDayjs } from "@/lib/server-time";
 import { cn } from "@/lib/utils";
 
 function when(value?: string | null) {
@@ -108,6 +120,10 @@ export function TaskDetailView({ id }: { id: string }) {
     | "forward"
     | "recall"
     | "partDone"
+    | "extRequest"
+    | "extApprove"
+    | "extReject"
+    | "waiting"
     | null
   >(null);
   const [submitting, setSubmitting] = useState(false);
@@ -173,6 +189,19 @@ export function TaskDetailView({ id }: { id: string }) {
     }
   };
 
+  const resume = async () => {
+    setSubmitting(true);
+    try {
+      const res = await resumeTask(task._id);
+      toast.success(res.message);
+      refresh();
+    } catch (err) {
+      toast.error(getApiErrorMessage(err, "Không chuyển được."));
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
   return (
     <div className="space-y-4">
       <BackLink />
@@ -183,7 +212,7 @@ export function TaskDetailView({ id }: { id: string }) {
             <span className="font-mono text-sm text-muted-foreground">
               {task.code ?? "(nháp - chưa có mã)"}
             </span>
-            <StatusBadge status={task.status} />
+            <StatusBadge status={task.status} workState={task.workState} />
             {isOverdue(task) ? <OverdueTag /> : null}
             <span className="text-xs text-muted-foreground">
               {self ? "Tự khai" : "Được giao"}
@@ -226,6 +255,24 @@ export function TaskDetailView({ id }: { id: string }) {
             <Button onClick={() => setDialog("report")}>
               <Flag className="size-4" />
               Báo cáo hoàn thành
+            </Button>
+          ) : null}
+          {can.wait ? (
+            <Button variant="outline" className="bg-background" onClick={() => setDialog("waiting")}>
+              <Hourglass className="size-4" />
+              Chờ phối hợp
+            </Button>
+          ) : null}
+          {can.resume ? (
+            <Button variant="outline" className="bg-background" disabled={submitting} onClick={() => void resume()}>
+              <Play className="size-4" />
+              Tiếp tục thực hiện
+            </Button>
+          ) : null}
+          {can.requestExtension ? (
+            <Button variant="outline" className="bg-background" onClick={() => setDialog("extRequest")}>
+              <CalendarClock className="size-4" />
+              Đề nghị gia hạn
             </Button>
           ) : null}
           {can.forward ? (
@@ -285,6 +332,43 @@ export function TaskDetailView({ id }: { id: string }) {
         </div>
       </div>
 
+      {task.extensionRequest ? (
+        <div className="flex flex-wrap items-center justify-between gap-3 rounded-md border border-amber-300 bg-amber-50 px-4 py-3 text-sm text-amber-900 dark:border-amber-800 dark:bg-amber-950/40 dark:text-amber-200">
+          <div className="min-w-0">
+            <span className="font-semibold">Đề nghị gia hạn chờ Trưởng ban:</span>{" "}
+            {personName(task.extensionRequest.byId)} đề nghị đến{" "}
+            <span className="font-semibold tabular-nums">{formatYmd(task.extensionRequest.dueDate)}</span>
+            {task.dueDate ? (
+              <span className="opacity-75"> (hạn hiện tại {formatYmd(task.dueDate)})</span>
+            ) : null}
+            . Lý do: {task.extensionRequest.reason}
+            <span className="ml-1 text-xs opacity-75">({when(task.extensionRequest.at)})</span>
+          </div>
+          {can.decideExtension ? (
+            <div className="flex shrink-0 gap-2">
+              <Button
+                size="sm"
+                variant="outline"
+                className="border-destructive/40 bg-background text-destructive hover:bg-destructive/10 hover:text-destructive"
+                onClick={() => setDialog("extReject")}
+              >
+                Không đồng ý
+              </Button>
+              <Button size="sm" onClick={() => setDialog("extApprove")}>
+                Đồng ý gia hạn
+              </Button>
+            </div>
+          ) : null}
+        </div>
+      ) : null}
+
+      {task.status === "IN_PROGRESS" && task.workState === "WAITING" && task.waiting ? (
+        <Notice tone="orange" title="Đang chờ phối hợp">
+          {task.waiting.note}
+          <span className="ml-1 text-xs opacity-75">(từ {when(task.waiting.since)})</span>
+        </Notice>
+      ) : null}
+
       {task.status === "CANCELLED" && task.cancellation ? (
         <Notice tone="slate" title="Đã huỷ">
           {task.cancellation.reason}
@@ -297,6 +381,11 @@ export function TaskDetailView({ id }: { id: string }) {
       <div className="grid gap-4 lg:grid-cols-[1fr_460px] 2xl:grid-cols-[1fr_520px]">
         <div className="min-w-0 space-y-4">
           <TaskInfoCard task={task} />
+
+          <TaskPartsCard task={task} can={can} onChanged={refresh} />
+
+          <TaskPlanLinks taskId={task._id} />
+          <TaskDossierLinks taskId={task._id} />
 
           <Card>
             <CardHeader>
@@ -357,24 +446,27 @@ export function TaskDetailView({ id }: { id: string }) {
       <ForwardDialog task={task} open={dialog === "forward"} onOpenChange={(o) => setDialog(o ? "forward" : null)} onDone={refresh} />
       <PartDoneDialog task={task} open={dialog === "partDone"} onOpenChange={(o) => setDialog(o ? "partDone" : null)} onDone={refresh} />
       <RecallDialog task={task} open={dialog === "recall"} onOpenChange={(o) => setDialog(o ? "recall" : null)} onDone={refresh} />
+      <RequestExtensionDialog task={task} open={dialog === "extRequest"} onOpenChange={(o) => setDialog(o ? "extRequest" : null)} onDone={refresh} />
+      <WaitingDialog task={task} open={dialog === "waiting"} onOpenChange={(o) => setDialog(o ? "waiting" : null)} onDone={refresh} />
+      <DecideExtensionDialog
+        task={task}
+        mode={dialog === "extReject" ? "reject" : "approve"}
+        open={dialog === "extApprove" || dialog === "extReject"}
+        onOpenChange={(o) => setDialog(o ? dialog : null)}
+        onDone={refresh}
+      />
     </div>
   );
 }
 
 function BackLink() {
-  return (
-    <Button asChild variant="outline" size="sm" className="bg-background">
-      <Link href="/tasks">
-        <ArrowLeft className="size-4" />
-        Danh sách nhiệm vụ
-      </Link>
-    </Button>
-  );
+  return <CommonBackLink href="/tasks" label="Danh sách nhiệm vụ" />;
 }
 
 const NOTICE_TONE = {
   rose: "border-rose-300 bg-rose-50 text-rose-800 dark:border-rose-800 dark:bg-rose-950/40 dark:text-rose-200",
   slate: "border-slate-300 bg-slate-50 text-slate-700 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-300",
+  orange: "border-orange-300 bg-orange-50 text-orange-900 dark:border-orange-800 dark:bg-orange-950/40 dark:text-orange-200",
   emerald: "border-emerald-300 bg-emerald-50 text-emerald-800 dark:border-emerald-800 dark:bg-emerald-950/40 dark:text-emerald-200",
 };
 

@@ -98,6 +98,44 @@ const SYSTEM_PERMISSIONS: Array<{
     description: 'Duyệt, trả lại bản gửi lên (Phó ban bước 1, Trưởng ban chốt)',
   },
   {
+    code: Permission.PLAN_VIEW,
+    name: 'Kế hoạch - xem',
+    module: 'plan',
+    sortOrder: 90,
+    description: 'Menu Kế hoạch: xem kế hoạch năm / quý / tháng / tuần của Ban',
+  },
+  {
+    code: Permission.PLAN_MANAGE,
+    name: 'Kế hoạch - lập, sửa',
+    module: 'plan',
+    sortOrder: 95,
+    description:
+      'Lập kế hoạch, kế thừa từ kỳ trên, gắn nhiệm vụ (ban hành: Trưởng ban)',
+  },
+  {
+    code: Permission.DOSSIER_VIEW,
+    name: 'Hồ sơ chuyên ngành - xem',
+    module: 'dossier',
+    sortOrder: 100,
+    description:
+      'Menu Hồ sơ chuyên ngành: huấn luyện, hội thi, ATVSLĐ, CVĐ50, xe máy, kho trạm, đề tài, khắc phục',
+  },
+  {
+    code: Permission.DOSSIER_MANAGE,
+    name: 'Hồ sơ chuyên ngành - lập, đóng',
+    module: 'dossier',
+    sortOrder: 105,
+    description:
+      'Lập, đóng / mở lại hồ sơ (người phụ trách hồ sơ tự cập nhật nội dung)',
+  },
+  {
+    code: Permission.CATALOG_MANAGE,
+    name: 'Danh mục dùng chung',
+    module: 'system',
+    sortOrder: 120,
+    description: 'Menu Tổ chức › Danh mục: lĩnh vực công tác',
+  },
+  {
     code: Permission.SYSTEM_CONFIG,
     name: 'Cấu hình hệ thống',
     module: 'system',

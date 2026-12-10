@@ -31,9 +31,11 @@ import {
   recallTask,
   reportDone,
   taskKeys,
+  updatePartProgress,
   updateProgress,
   type Task,
   type TaskAttachment,
+  type TaskPart,
 } from "@/features/tasks/api";
 import { AttachmentsField } from "@/features/tasks/components/attachments-field";
 import { getApiErrorMessage } from "@/lib/api-client";
@@ -55,7 +57,11 @@ function Required() {
 // ------------------------------------------------------------ tiến độ
 
 /** Người xử lý chính cập nhật % và ghi nội dung đã làm (C1). */
-export function ProgressDialog(props: DialogProps) {
+/**
+ * Cập nhật tiến độ cả nhiệm vụ, hoặc một công việc thành phần khi truyền
+ * `part` (tiến độ chung khi đó server tự tính lại).
+ */
+export function ProgressDialog(props: DialogProps & { part?: TaskPart | null }) {
   return (
     <Dialog open={props.open} onOpenChange={props.onOpenChange}>
       <DialogContent className="overflow-x-hidden sm:max-w-xl">
@@ -65,8 +71,13 @@ export function ProgressDialog(props: DialogProps) {
   );
 }
 
-function ProgressForm({ task, onOpenChange, onDone }: DialogProps) {
-  const [value, setValue] = useState(task.progress);
+function ProgressForm({
+  task,
+  part,
+  onOpenChange,
+  onDone,
+}: DialogProps & { part?: TaskPart | null }) {
+  const [value, setValue] = useState(part ? part.progress : task.progress);
   const [note, setNote] = useState("");
   const [files, setFiles] = useState<TaskAttachment[]>([]);
   const [saving, setSaving] = useState(false);
@@ -75,11 +86,14 @@ function ProgressForm({ task, onOpenChange, onDone }: DialogProps) {
     if (!note.trim()) return toast.error("Vui lòng ghi nội dung đã làm.");
     setSaving(true);
     try {
-      const res = await updateProgress(task._id, {
+      const input = {
         progress: value,
         note: note.trim(),
         attachmentIds: files.map((f) => f.id),
-      });
+      };
+      const res = part
+        ? await updatePartProgress(task._id, part._id, input)
+        : await updateProgress(task._id, input);
       toast.success(res.message);
       onOpenChange(false);
       onDone();
@@ -93,9 +107,13 @@ function ProgressForm({ task, onOpenChange, onDone }: DialogProps) {
   return (
     <>
       <DialogHeader>
-        <DialogTitle>Cập nhật tiến độ</DialogTitle>
+        <DialogTitle>{part ? `Cập nhật tiến độ: ${part.title}` : "Cập nhật tiến độ"}</DialogTitle>
         <DialogDescription>
-          Đang ở {task.progress}%. Nội dung cập nhật hiện trên dòng thời gian của nhiệm vụ.
+          {part
+            ? `Phần việc đang ở ${part.progress}% (trọng số ${part.weight}%). Tiến độ chung tự tính lại.`
+            : `Đang ở ${task.progress}%.`}{" "}
+          Nội dung cập nhật hiện trên dòng thời gian của nhiệm vụ.
+          {part?.confirmedById ? " Hạ dưới 100% thì phần này bị bỏ xác nhận." : null}
         </DialogDescription>
       </DialogHeader>
       <div className="grid min-w-0 gap-4 [&>*]:min-w-0">

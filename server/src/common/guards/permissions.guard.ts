@@ -7,7 +7,6 @@ import {
 import { Reflector } from '@nestjs/core';
 import { PERMISSIONS_KEY } from '@/common/decorators/permissions.decorator';
 import { Permission } from '@/common/enums/permission.enum';
-import { RoleCode } from '@/common/enums/role-code.enum';
 import { JwtPayloadUser } from '@/common/interfaces/jwt-payload-user.interface';
 import { RolesService } from '@/modules/roles/roles.service';
 
@@ -32,12 +31,10 @@ export class PermissionsGuard implements CanActivate {
     const user = request.user as JwtPayloadUser | undefined;
     const roleCodes = this.extractRoleCodes(user);
 
-    if (roleCodes.includes(RoleCode.SUPER_ADMIN)) {
-      return true;
-    }
-
+    // Quản trị hệ thống không được bỏ qua hết như trước: quyền nghiệp vụ
+    // (task.*) vẫn phải đến từ vai trò nghiệp vụ - xem getEffectivePermissions.
     const permissions =
-      await this.rolesService.getPermissionsByCodes(roleCodes);
+      await this.rolesService.getEffectivePermissions(roleCodes);
     const permissionSet = new Set(permissions);
     const missing = requiredPermissions.filter((p) => !permissionSet.has(p));
 

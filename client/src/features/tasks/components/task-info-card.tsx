@@ -7,7 +7,10 @@ import {
   Flag,
   FileText,
   Forward,
+  History,
   Layers,
+  Package,
+  Shapes,
   UserCheck,
   UserCog,
   Users,
@@ -20,6 +23,7 @@ import {
   PRIORITY_LABELS,
   handlerOf,
   isForwarded,
+  originalDueOf,
   partDoneOf,
   personName,
   rolePersonTag,
@@ -27,6 +31,7 @@ import {
   type TaskPerson,
   type TaskPriority,
 } from "@/features/tasks/api";
+import { useFields } from "@/features/fields/api";
 import { TypeBadge } from "@/features/tasks/components/task-badges";
 import {
   daysBetweenYmd,
@@ -144,6 +149,7 @@ function DueValue({ task }: { task: Task }) {
 
 export function TaskInfoCard({ task }: { task: Task }) {
   const self = task.source === "SELF_REPORTED";
+  const fieldName = useFields().nameOf(task.fieldId);
   const dueTone: Tone = (() => {
     if (!task.dueDate || ["COMPLETED", "CANCELLED"].includes(task.status)) return "slate";
     const left = daysBetweenYmd(serverYmd(), task.dueDate) ?? 99;
@@ -205,6 +211,20 @@ export function TaskInfoCard({ task }: { task: Task }) {
           <InfoItem icon={Flag} label="Mức độ ưu tiên" tone="violet">
             <PriorityBadge priority={task.priority} />
           </InfoItem>
+          <InfoItem icon={Shapes} label="Lĩnh vực" tone="violet">
+            {fieldName ? (
+              <span>{fieldName}</span>
+            ) : (
+              <span className="font-normal text-muted-foreground">Chưa chọn</span>
+            )}
+          </InfoItem>
+          <InfoItem icon={Package} label="Sản phẩm đầu ra" tone="violet">
+            {task.output ? (
+              <span className="break-words">{task.output}</span>
+            ) : (
+              <span className="font-normal text-muted-foreground">Không có</span>
+            )}
+          </InfoItem>
           <InfoItem icon={FileText} label="Căn cứ" tone="violet">
             {task.basis ? (
               <span className="break-words">{task.basis}</span>
@@ -233,6 +253,18 @@ export function TaskInfoCard({ task }: { task: Task }) {
           <InfoItem icon={CalendarCheck} label="Hạn hoàn thành" tone={dueTone}>
             <DueValue task={task} />
           </InfoItem>
+          {originalDueOf(task) !== task.dueDate || task.extensionCount ? (
+            <InfoItem icon={History} label="Hạn gốc" tone="slate">
+              <span className="tabular-nums">
+                {originalDueOf(task) ? formatYmd(originalDueOf(task)!) : "-"}
+              </span>
+              {task.extensionCount ? (
+                <span className="ml-1.5 text-xs font-medium text-amber-700 dark:text-amber-400">
+                  đã gia hạn {task.extensionCount} lần
+                </span>
+              ) : null}
+            </InfoItem>
+          ) : null}
         </Section>
 
         <div className="rounded-lg border bg-muted/30 p-4">

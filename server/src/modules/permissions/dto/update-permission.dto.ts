@@ -11,7 +11,9 @@ export class UpdatePermissionDto {
   @StringNotRequired('Tên quyền', { example: 'Xem người dùng' })
   name?: string;
 
-  @StringNotRequired('Mô tả', { example: 'Xem danh sách và chi tiết người dùng' })
+  @StringNotRequired('Mô tả', {
+    example: 'Xem danh sách và chi tiết người dùng',
+  })
   description?: string;
 
   @StringNotRequired('Nhóm / module', { example: 'user' })

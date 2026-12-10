@@ -14,6 +14,7 @@ import {
   Max,
   MaxLength,
   Min,
+  ValidateNested,
 } from 'class-validator';
 
 import {
@@ -21,7 +22,9 @@ import {
   TASK_PRIORITIES,
   TASK_STATUSES,
   TASK_TYPES,
+  WORK_STATES,
   YMD_PATTERN,
+  type WorkState,
   type TaskEvaluation,
   type TaskPriority,
   type TaskStatus,
@@ -41,6 +44,18 @@ class TaskFieldsDto {
   @MaxLength(2000)
   @Transform(trim)
   basis?: string;
+
+  @ApiPropertyOptional({ description: 'Id lĩnh vực; null / rỗng để bỏ' })
+  @IsOptional()
+  @IsString()
+  fieldId?: string | null;
+
+  @ApiPropertyOptional({ description: 'Sản phẩm đầu ra' })
+  @IsOptional()
+  @IsString()
+  @MaxLength(500)
+  @Transform(trim)
+  output?: string;
 
   @ApiPropertyOptional({ type: [String], description: 'Id người phối hợp' })
   @IsOptional()
@@ -284,6 +299,120 @@ export class PartDoneDto extends WithAttachmentsDto {
   note?: string;
 }
 
+/** Một công việc thành phần khi lưu danh sách (B3). Có `id` = sửa phần cũ. */
+export class TaskPartInputDto {
+  @ApiPropertyOptional({ description: 'Id phần đã có; bỏ trống = phần mới' })
+  @IsOptional()
+  @IsMongoId()
+  id?: string;
+
+  @ApiProperty({ example: 'Khảo sát yêu cầu' })
+  @IsString()
+  @IsNotEmpty({ message: 'Tên công việc thành phần không được để trống.' })
+  @MaxLength(500)
+  @Transform(trim)
+  title!: string;
+
+  @ApiProperty({ minimum: 0, maximum: 100, description: 'Trọng số %' })
+  @Type(() => Number)
+  @IsInt({ message: 'Trọng số phải là số nguyên.' })
+  @Min(0)
+  @Max(100)
+  weight!: number;
+
+  @ApiPropertyOptional({ example: 'Danh mục yêu cầu' })
+  @IsOptional()
+  @IsString()
+  @MaxLength(500)
+  @Transform(trim)
+  output?: string;
+
+  @ApiPropertyOptional({ example: '2026-12-20' })
+  @IsOptional()
+  @Matches(YMD_PATTERN, { message: 'Hạn phải có dạng YYYY-MM-DD.' })
+  dueDate?: string;
+}
+
+export class SaveTaskPartsDto {
+  @ApiProperty({
+    type: [TaskPartInputDto],
+    description: 'Danh sách đầy đủ; tổng trọng số = 100 (hoặc rỗng để bỏ)',
+  })
+  @IsArray()
+  @ArrayMaxSize(50)
+  @ValidateNested({ each: true })
+  @Type(() => TaskPartInputDto)
+  parts!: TaskPartInputDto[];
+}
+
+/** Người xử lý chính cập nhật tiến độ một công việc thành phần. */
+export class PartProgressDto extends WithAttachmentsDto {
+  @ApiProperty({ minimum: 0, maximum: 100 })
+  @Type(() => Number)
+  @IsInt({ message: 'Tiến độ phải là số nguyên.' })
+  @Min(0, { message: 'Tiến độ từ 0 đến 100%.' })
+  @Max(100, { message: 'Tiến độ từ 0 đến 100%.' })
+  progress!: number;
+
+  @ApiProperty({ description: 'Nội dung đã làm' })
+  @IsString()
+  @IsNotEmpty({ message: 'Vui lòng ghi nội dung đã làm.' })
+  @MaxLength(4000)
+  @Transform(trim)
+  note!: string;
+}
+
+/** Chuyển sang chờ phối hợp: chờ ai, việc gì (B4). */
+export class WaitingDto {
+  @ApiProperty({ example: 'Chờ Tài chính gửi bảng đối chiếu số liệu chi' })
+  @IsString()
+  @IsNotEmpty({ message: 'Vui lòng ghi đang chờ ai, việc gì.' })
+  @MaxLength(2000)
+  @Transform(trim)
+  note!: string;
+}
+
+/** Người xử lý chính / chủ trì đề nghị gia hạn (C6). */
+export class RequestExtensionDto {
+  @ApiProperty({ example: '2026-12-20', description: 'Hạn mới đề nghị' })
+  @Matches(YMD_PATTERN, { message: 'Hạn mới phải có dạng YYYY-MM-DD.' })
+  dueDate!: string;
+
+  @ApiProperty()
+  @IsString()
+  @IsNotEmpty({ message: 'Vui lòng nêu lý do gia hạn.' })
+  @MaxLength(2000)
+  @Transform(trim)
+  reason!: string;
+}
+
+/** Trưởng ban duyệt gia hạn - được đặt hạn khác với hạn đề nghị. */
+export class ApproveExtensionDto {
+  @ApiPropertyOptional({
+    example: '2026-12-20',
+    description: 'Bỏ trống = theo hạn đề nghị',
+  })
+  @IsOptional()
+  @Matches(YMD_PATTERN, { message: 'Hạn mới phải có dạng YYYY-MM-DD.' })
+  dueDate?: string;
+
+  @ApiPropertyOptional()
+  @IsOptional()
+  @IsString()
+  @MaxLength(2000)
+  @Transform(trim)
+  note?: string;
+}
+
+export class RejectExtensionDto {
+  @ApiProperty()
+  @IsString()
+  @IsNotEmpty({ message: 'Vui lòng nêu lý do không đồng ý gia hạn.' })
+  @MaxLength(2000)
+  @Transform(trim)
+  reason!: string;
+}
+
 export const TASK_VIEWS = ['mine', 'assigned', 'review', 'all'] as const;
 export type TaskView = (typeof TASK_VIEWS)[number];
 
@@ -298,12 +427,68 @@ export class TaskListQueryDto {
   @IsIn(TASK_STATUSES)
   status?: TaskStatus;
 
+  @ApiPropertyOptional({
+    enum: WORK_STATES,
+    description: 'Tình trạng con - chỉ lọc việc đang thực hiện',
+  })
+  @IsOptional()
+  @IsIn(WORK_STATES)
+  workState?: WorkState;
+
+  @ApiPropertyOptional({ description: 'Lọc theo lĩnh vực' })
+  @IsOptional()
+  @IsMongoId()
+  fieldId?: string;
+
   @ApiPropertyOptional()
   @IsOptional()
   @IsString()
   @MaxLength(200)
   @Transform(trim)
   q?: string;
+
+  @ApiPropertyOptional({ enum: TASK_TYPES })
+  @IsOptional()
+  @IsIn(TASK_TYPES)
+  type?: TaskType;
+
+  @ApiPropertyOptional({ enum: TASK_PRIORITIES })
+  @IsOptional()
+  @IsIn(TASK_PRIORITIES)
+  priority?: TaskPriority;
+
+  @ApiPropertyOptional({
+    description: 'Người chủ trì hoặc đang xử lý chính',
+  })
+  @IsOptional()
+  @IsMongoId()
+  personId?: string;
+
+  @ApiPropertyOptional({ example: '2026-12-01', description: 'Hạn từ ngày' })
+  @IsOptional()
+  @Matches(YMD_PATTERN)
+  dueFrom?: string;
+
+  @ApiPropertyOptional({ example: '2026-12-31', description: 'Hạn đến ngày' })
+  @IsOptional()
+  @Matches(YMD_PATTERN)
+  dueTo?: string;
+
+  @ApiPropertyOptional({
+    description: 'true = chỉ việc chưa đóng đã quá hạn hiện hành',
+  })
+  @IsOptional()
+  @Transform(({ value }) => value === true || value === 'true')
+  @IsBoolean()
+  overdue?: boolean;
+
+  @ApiPropertyOptional({
+    description: 'true = chỉ việc có đề nghị gia hạn chờ duyệt',
+  })
+  @IsOptional()
+  @Transform(({ value }) => value === true || value === 'true')
+  @IsBoolean()
+  extensionPending?: boolean;
 
   @ApiPropertyOptional({ default: 1 })
   @IsOptional()
